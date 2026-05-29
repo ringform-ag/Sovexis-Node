@@ -1,0 +1,148 @@
+# Sovexis Node Docker Compose 配置
+# 用于本地开发、单节点测试和多节点集群模拟
+
+services:
+  # ===========================================
+  # Sovexis Node 实例 1 (Seed Node)
+  # ===========================================
+  node-1:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: sovexis-node-1
+    image: sovexis/node:latest
+    ports:
+      - "8100:8100"
+    environment:
+      - PORT=8100
+      - LOG_LEVEL=debug
+    volumes:
+      - node1_data:/data
+    networks:
+      - sovexis_net
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:8100/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    restart: unless-stopped
+
+  # ===========================================
+  # Sovexis Node 实例 2 (Peer Node)
+  # ===========================================
+  node-2:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: sovexis-node-2
+    image: sovexis/node:latest
+    ports:
+      - "8101:8100"
+    environment:
+      - PORT=8100
+      - LOG_LEVEL=debug
+    volumes:
+      - node2_data:/data
+    networks:
+      - sovexis_net
+    depends_on:
+      node-1:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:8100/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    restart: unless-stopped
+
+  # ===========================================
+  # Sovexis Node 实例 3 (Peer Node)
+  # ===========================================
+  node-3:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: sovexis-node-3
+    image: sovexis/node:latest
+    ports:
+      - "8102:8100"
+    environment:
+      - PORT=8100
+      - LOG_LEVEL=info
+    volumes:
+      - node3_data:/data
+    networks:
+      - sovexis_net
+    depends_on:
+      node-1:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:8100/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    restart: unless-stopped
+
+  # ===========================================
+  # Prometheus 监控 (可选)
+  # ===========================================
+  prometheus:
+    image: docker.io/prom/prometheus:v2.52.0
+    container_name: sovexis-prometheus
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./docker/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+      - '--web.enable-lifecycle'
+    networks:
+      - sovexis_net
+    depends_on:
+      - node-1
+      - node-2
+      - node-3
+    restart: unless-stopped
+
+  # ===========================================
+  # Grafana 仪表板 (可选)
+  # ===========================================
+  grafana:
+    image: docker.io/grafana/grafana:11.0.0
+    container_name: sovexis-grafana
+    ports:
+      - "3000:3000"
+    environment:
+      - GF_SECURITY_ADMIN_USER=admin
+      - GF_SECURITY_ADMIN_PASSWORD=admin
+      - GF_USERS_ALLOW_SIGN_UP=false
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./docker/grafana/provisioning:/etc/grafana/provisioning:ro
+    networks:
+      - sovexis_net
+    depends_on:
+      - prometheus
+    restart: unless-stopped
+
+networks:
+  sovexis_net:
+    driver: bridge
+    name: sovexis_network
+
+volumes:
+  node1_data:
+    name: sovexis_node1_data
+  node2_data:
+    name: sovexis_node2_data
+  node3_data:
+    name: sovexis_node3_data
+  prometheus_data:
+    name: sovexis_prometheus_data
+  grafana_data:
+    name: sovexis_grafana_data

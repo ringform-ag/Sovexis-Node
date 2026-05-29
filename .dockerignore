@@ -1,0 +1,45 @@
+# Git
+.git
+.gitignore
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# 构建产物
+sovexis-node.exe
+sovexis-node
+
+# 测试
+*_test.go
+**/*_test.go
+
+# 文档
+*.md
+LICENSE
+DCO.txt
+
+# Docker 配置（不需要复制到镜像中）
+docker-compose*.yml
+Dockerfile*
+.dockerignore
+docker/
+
+# 临时文件
+*.log
+*.tmp
+*.bak
+*.orig
+
+# OS
+.DS_Store
+Thumbs.db
+
+# 本地数据（会通过 volume 挂载）
+data/
+*.db
+*.db-shm
+*.db-wal

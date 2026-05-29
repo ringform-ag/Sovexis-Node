@@ -1,0 +1,33 @@
+# Development Certificate of Origin (DCO)
+
+## Sign your work
+
+The Sovexis Project requires a Developer Certificate of Origin (DCO) 
+sign-off on all commits.
+
+By signing your work, you certify that you have the right to submit 
+the work under the project's license and that you agree to the 
+Developer Certificate of Origin version 1.1.
+
+## How to sign off
+
+Add the following line to your commit message:
+
+```
+Signed-off-by: Your Name <your.email@example.com>
+```
+
+You can do this automatically with `git commit -s`.
+
+## Bad examples
+
+The following are examples of commits that would NOT be accepted:
+
+- Commits without a Signed-off-by line
+- Commits with a fake name or email
+- Commits on code you don't have rights to
+
+## Enforcement
+
+All commits must include a valid Signed-off-by line. 
+Pull requests without signed commits will be rejected.

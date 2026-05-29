@@ -1,0 +1,41 @@
+# Binaries
+build/
+*.exe
+*.dll
+*.so
+*.dylib
+
+# Test binary
+*.test
+
+# Output of go coverage
+*.out
+
+# Dependency directories
+vendor/
+
+# Go workspace file
+go.work
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Node specific
+node_modules/
+
+# Data directories
+.sovexis-node/
+*.db
+*.db WAL
+*.db SHM
+
+# Logs
+*.log
+logs/

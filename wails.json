@@ -1,0 +1,12 @@
+{
+  "name": "sovexis-node",
+  "outputfilename": "Sovexis Node.exe",
+  "frontend:install": "",
+  "frontend:build": "",
+  "frontend:dev:watcher": "",
+  "frontend:dev:serverUrl": "",
+  "author": {
+    "name": "Sovexis",
+    "email": "dev@sovexis.network"
+  }
+}

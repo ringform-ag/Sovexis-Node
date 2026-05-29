@@ -1,0 +1,35 @@
+# Prometheus 配置 for Sovexis Node
+
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+  external_labels:
+    cluster: 'sovexis'
+    environment: 'docker'
+
+scrape_configs:
+  # Sovexis Node 实例 1
+  - job_name: 'sovexis-node-1'
+    static_configs:
+      - targets: ['node-1:8100']
+    metrics_path: '/metrics'
+    scheme: 'http'
+
+  # Sovexis Node 实例 2
+  - job_name: 'sovexis-node-2'
+    static_configs:
+      - targets: ['node-2:8100']
+    metrics_path: '/metrics'
+    scheme: 'http'
+
+  # Sovexis Node 实例 3
+  - job_name: 'sovexis-node-3'
+    static_configs:
+      - targets: ['node-3:8100']
+    metrics_path: '/metrics'
+    scheme: 'http'
+
+  # Prometheus 自身
+  - job_name: 'prometheus'
+    static_configs:
+      - targets: ['localhost:9090']

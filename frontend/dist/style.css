@@ -1,0 +1,233 @@
+/* ========== CSS Variables ========== */
+:root {
+  --color-primary: #006D77;
+  --color-primary-hover: #005560;
+  --color-accent: #FF9F1C;
+  --color-danger: #E5484D;
+  --color-success: #30A46C;
+  --color-bg: #0C1117;
+  --color-surface: #151B23;
+  --color-surface-hover: #1C2330;
+  --color-border: #2D3748;
+  --color-text: #E6EDF3;
+  --color-text-muted: #8B949E;
+  --color-text-dim: #484F58;
+  --color-sidebar: #0D1117;
+  --font: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --radius: 8px;
+  --sidebar-w: 200px;
+  --statusbar-h: 32px;
+}
+
+/* ========== Reset ========== */
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { height: 100%; overflow: hidden; }
+body {
+  font-family: var(--font);
+  font-size: 14px;
+  color: var(--color-text);
+  background: var(--color-bg);
+  line-height: 1.5;
+}
+
+/* ========== Layout ========== */
+.layout { display: flex; height: calc(100% - var(--statusbar-h)); }
+
+/* ========== Sidebar ========== */
+.sidebar {
+  width: var(--sidebar-w);
+  min-width: var(--sidebar-w);
+  background: var(--color-sidebar);
+  border-right: 1px solid var(--color-border);
+  display: flex; flex-direction: column;
+}
+.sidebar-brand {
+  display: flex; align-items: center; gap: 10px;
+  padding: 16px 14px; border-bottom: 1px solid var(--color-border);
+}
+.logo-circle {
+  width: 28px; height: 28px; border-radius: 50%;
+  background: var(--color-primary);
+  box-shadow: 0 0 8px rgba(0, 109, 119, 0.4);
+}
+.brand-text {
+  font-weight: 600; font-size: 15px; color: var(--color-text);
+}
+.nav-items { flex: 1; padding: 8px; display: flex; flex-direction: column; gap: 2px; }
+.nav-item {
+  display: flex; align-items: center; gap: 10px;
+  width: 100%; padding: 10px 12px;
+  background: none; border: none; border-radius: 6px;
+  color: var(--color-text-muted); font-size: 13px; cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+.nav-item:hover { background: var(--color-surface-hover); color: var(--color-text); }
+.nav-item.active { background: var(--color-primary); color: #fff; }
+.sidebar-footer { padding: 12px; border-top: 1px solid var(--color-border); }
+.version-badge {
+  font-size: 11px; color: var(--color-text-dim); text-align: center;
+}
+
+/* ========== Content ========== */
+.content { flex: 1; overflow-y: auto; padding: 24px 28px; }
+.page { display: none; }
+.page.active { display: block; }
+.page-title { font-size: 20px; font-weight: 600; margin-bottom: 20px; }
+.section-title {
+  font-size: 15px; font-weight: 600; color: var(--color-text-muted);
+  margin: 24px 0 10px;
+}
+.section-title:first-of-type { margin-top: 0; }
+
+/* ========== Cards ========== */
+.cards-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+.card {
+  background: var(--color-surface); border: 1px solid var(--color-border);
+  border-radius: var(--radius); padding: 18px;
+}
+.status-card { display: flex; flex-direction: column; gap: 8px; }
+.card-label { font-size: 12px; color: var(--color-text-muted); text-transform: uppercase; letter-spacing: 0.5px; }
+.card-value { display: flex; align-items: center; gap: 8px; }
+.card-number { font-size: 28px; font-weight: 700; color: var(--color-text); }
+.card-unit { font-size: 13px; color: var(--color-text-muted); }
+
+/* ========== Status Dot ========== */
+.status-dot {
+  width: 14px; height: 14px; border-radius: 50%; display: inline-block;
+}
+.status-dot.running { background: var(--color-success); box-shadow: 0 0 6px rgba(48,164,108,0.5); }
+.status-dot.stopped { background: var(--color-text-dim); }
+.status-dot.loading { background: var(--color-accent); animation: pulse 1.2s infinite; }
+.status-text { font-size: 16px; font-weight: 600; }
+@keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.4; } }
+
+.status-dot-sm {
+  width: 8px; height: 8px; border-radius: 50%; display: inline-block; margin-right: 6px;
+}
+.status-dot-sm.running { background: var(--color-success); }
+.status-dot-sm.stopped { background: var(--color-text-dim); }
+.status-dot-sm.loading { background: var(--color-accent); animation: pulse 1.2s infinite; }
+
+/* ========== Service Row ========== */
+.services-list { display: flex; flex-direction: column; gap: 8px; }
+.service-row {
+  display: flex; align-items: center; gap: 14px;
+  background: var(--color-surface); border: 1px solid var(--color-border);
+  border-radius: var(--radius); padding: 14px 16px;
+}
+.service-row .service-info { flex: 1; }
+.service-row .service-name { font-weight: 600; font-size: 14px; }
+.service-row .service-status { font-size: 12px; color: var(--color-text-muted); }
+.service-row .service-status.running { color: var(--color-success); }
+
+/* ========== Toggle Switch ========== */
+.toggle {
+  width: 40px; height: 22px; border-radius: 11px;
+  background: var(--color-text-dim); border: none; cursor: pointer;
+  position: relative; transition: background 0.2s;
+}
+.toggle.on { background: var(--color-primary); }
+.toggle.disabled { opacity: 0.4; cursor: not-allowed; }
+.toggle::after {
+  content: ''; position: absolute; top: 2px; left: 2px;
+  width: 18px; height: 18px; border-radius: 50%; background: #fff;
+  transition: transform 0.2s;
+}
+.toggle.on::after { transform: translateX(18px); }
+
+/* ========== Buttons ========== */
+.actions-row { display: flex; gap: 10px; margin-top: 8px; }
+.btn {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 10px 20px; border: none; border-radius: var(--radius);
+  font-family: var(--font); font-size: 13px; font-weight: 500; cursor: pointer;
+  transition: background 0.15s;
+}
+.btn-primary { background: var(--color-primary); color: #fff; }
+.btn-primary:hover { background: var(--color-primary-hover); }
+.btn-outline {
+  background: none; border: 1px solid var(--color-border); color: var(--color-text);
+}
+.btn-outline:hover { background: var(--color-surface-hover); }
+.btn-danger { background: var(--color-danger); color: #fff; }
+.btn-danger:hover { background: #CD3B3F; }
+.btn-small { padding: 4px 12px; font-size: 12px; }
+
+/* ========== PubKey ========== */
+.pubkey-box { display: flex; gap: 8px; align-items: center; margin-top: 8px; }
+.pubkey-text {
+  flex: 1; font-family: 'Cascadia Code', 'Fira Code', monospace;
+  font-size: 12px; color: var(--color-accent);
+  background: var(--color-bg); padding: 10px 14px;
+  border: 1px solid var(--color-border); border-radius: var(--radius);
+  word-break: break-all; user-select: all;
+}
+
+/* ========== Storage ========== */
+.storage-info { display: flex; flex-direction: column; gap: 10px; }
+.storage-item { display: flex; justify-content: space-between; align-items: center; }
+.storage-label { color: var(--color-text-muted); font-size: 13px; }
+.storage-value { color: var(--color-text); font-family: monospace; font-size: 13px; }
+
+/* ========== Logs ========== */
+.log-toolbar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+.log-filters { display: flex; gap: 4px; }
+.filter-btn {
+  padding: 4px 12px; border: 1px solid var(--color-border); border-radius: 4px;
+  background: none; color: var(--color-text-muted); font-size: 12px; cursor: pointer;
+}
+.filter-btn.active { background: var(--color-primary); color: #fff; border-color: var(--color-primary); }
+.log-container {
+  background: var(--color-bg); border: 1px solid var(--color-border);
+  border-radius: var(--radius); padding: 12px; max-height: 400px; overflow-y: auto;
+  font-family: 'Cascadia Code', monospace; font-size: 12px;
+}
+.log-line { padding: 2px 0; border-bottom: 1px solid rgba(45,55,72,0.3); }
+.log-line.warn { color: var(--color-accent); }
+.log-line.error { color: var(--color-danger); }
+
+/* ========== Settings ========== */
+.settings-list { display: flex; flex-direction: column; gap: 10px; margin-bottom: 16px; }
+.setting-row {
+  display: flex; justify-content: space-between; align-items: center;
+  background: var(--color-surface); border: 1px solid var(--color-border);
+  border-radius: var(--radius); padding: 12px 16px;
+}
+.setting-label { font-weight: 500; }
+.setting-desc { font-size: 12px; color: var(--color-text-muted); margin-top: 2px; }
+.setting-input {
+  background: var(--color-bg); border: 1px solid var(--color-border); border-radius: 4px;
+  color: var(--color-text); padding: 6px 10px; font-family: var(--font); font-size: 13px;
+  width: 100px; text-align: right;
+}
+
+/* ========== Footer Statusbar ========== */
+.statusbar {
+  height: var(--statusbar-h); display: flex; align-items: center; justify-content: space-between;
+  padding: 0 14px;
+  background: var(--color-sidebar); border-top: 1px solid var(--color-border);
+  font-size: 12px; color: var(--color-text-muted);
+}
+.statusbar-left, .statusbar-right { display: flex; align-items: center; gap: 8px; }
+.sep { color: var(--color-border); }
+
+/* ========== Utility ========== */
+.muted-text { color: var(--color-text-muted); text-align: center; padding: 20px 0; }
+.help-text { font-size: 12px; color: var(--color-text-muted); margin-bottom: 6px; }
+
+/* ========== CSS Icons (Nav) ========== */
+.nav-icon { width: 16px; height: 16px; display: block; }
+.nav-icon-dashboard  { border: 2px solid currentColor; border-radius: 50%; }
+.nav-icon-services   { border: 2px solid currentColor; border-radius: 3px; position: relative; }
+.nav-icon-services::after { content: ''; position: absolute; top: 50%; left: 3px; right: 3px; height: 2px; background: currentColor; transform: translateY(-50%); }
+.nav-icon-storage    { border: 2px solid currentColor; border-radius: 2px 2px 6px 2px; }
+.nav-icon-network    { border: 2px solid currentColor; border-radius: 50%; }
+.nav-icon-network::after { content: ''; position: absolute; width: 4px; height: 4px; background: currentColor; border-radius: 50%; top: 1px; left: 5px; }
+.nav-icon-logs       { border-left: 6px solid currentColor; height: 12px; margin: 2px 5px; }
+.nav-icon-settings   { border: 2px solid currentColor; border-radius: 50%; position: relative; }
+.nav-icon-settings::after { content: ''; position: absolute; top: 1px; left: 50%; width: 2px; height: 6px; background: currentColor; border-radius: 1px; margin-left: -1px; }
+
+/* ========== CSS Icons (Buttons) ========== */
+.btn-icon { width: 14px; height: 14px; display: inline-block; }
+.btn-icon-restart { border: 2px solid currentColor; border-radius: 50%; border-top-color: transparent; }
+.btn-icon-stop { width: 14px; height: 14px; background: currentColor; border-radius: 2px; }

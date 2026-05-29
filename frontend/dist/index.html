@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Sovexis Node</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+
+<div class="layout">
+  <!-- 左侧导航 -->
+  <nav class="sidebar">
+    <div class="sidebar-brand">
+      <div class="logo-circle"></div>
+      <span class="brand-text">Sovexis Node</span>
+    </div>
+
+    <div class="nav-items">
+      <button class="nav-item active" data-page="dashboard">
+        <span class="nav-icon nav-icon-dashboard"></span>
+        <span>仪表盘</span>
+      </button>
+      <button class="nav-item" data-page="services">
+        <span class="nav-icon nav-icon-services"></span>
+        <span>服务</span>
+      </button>
+      <button class="nav-item" data-page="storage">
+        <span class="nav-icon nav-icon-storage"></span>
+        <span>存储</span>
+      </button>
+      <button class="nav-item" data-page="network">
+        <span class="nav-icon nav-icon-network"></span>
+        <span>网络</span>
+      </button>
+      <button class="nav-item" data-page="logs">
+        <span class="nav-icon nav-icon-logs"></span>
+        <span>日志</span>
+      </button>
+      <button class="nav-item" data-page="settings">
+        <span class="nav-icon nav-icon-settings"></span>
+        <span>设置</span>
+      </button>
+    </div>
+
+    <div class="sidebar-footer">
+      <div class="version-badge">v0.1.0</div>
+    </div>
+  </nav>
+
+  <!-- 右侧内容区 -->
+  <main class="content" id="content">
+    <!-- 仪表盘页面 -->
+    <section class="page active" id="page-dashboard">
+      <h1 class="page-title">仪表盘</h1>
+
+      <!-- 状态卡片区 -->
+      <div class="cards-row">
+        <div class="card status-card" id="card-status">
+          <div class="card-label">节点状态</div>
+          <div class="card-value" id="status-indicator">
+            <span class="status-dot status-loading"></span>
+            <span class="status-text">初始化中...</span>
+          </div>
+        </div>
+        <div class="card status-card" id="card-devices">
+          <div class="card-label">连接设备</div>
+          <div class="card-value">
+            <span class="card-number" id="device-count">0</span>
+            <span class="card-unit">台设备已连接</span>
+          </div>
+        </div>
+        <div class="card status-card" id="card-uptime">
+          <div class="card-label">运行时间</div>
+          <div class="card-value">
+            <span class="card-number" id="uptime-value">--</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- 服务状态区 -->
+      <h2 class="section-title">服务状态</h2>
+      <div class="services-list" id="services-list">
+        <!-- JS 动态填充 -->
+      </div>
+
+      <!-- 快速操作区 -->
+      <h2 class="section-title">快速操作</h2>
+      <div class="actions-row">
+        <button class="btn btn-outline" id="btn-restart">
+          <span class="btn-icon btn-icon-restart"></span>
+          重启节点
+        </button>
+        <button class="btn btn-danger" id="btn-stop">
+          <span class="btn-icon btn-icon-stop"></span>
+          停止节点
+        </button>
+      </div>
+    </section>
+
+    <!-- 服务页面 -->
+    <section class="page" id="page-services">
+      <h1 class="page-title">服务管理</h1>
+      <div class="services-detail" id="services-detail">
+        <!-- JS 动态填充 -->
+      </div>
+    </section>
+
+    <!-- 存储页面 -->
+    <section class="page" id="page-storage">
+      <h1 class="page-title">存储</h1>
+      <div class="card">
+        <div class="storage-info">
+          <div class="storage-item">
+            <span class="storage-label">数据目录</span>
+            <span class="storage-value" id="storage-dir">--</span>
+          </div>
+          <div class="storage-item">
+            <span class="storage-label">分片数量</span>
+            <span class="storage-value">--</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 网络页面 -->
+    <section class="page" id="page-network">
+      <h1 class="page-title">网络</h1>
+
+      <!-- 公钥展示 -->
+      <div class="card">
+        <h2 class="section-title">节点公钥</h2>
+        <p class="help-text">将此公钥粘贴到 Sovexis App「我的节点」页面以连接。</p>
+        <div class="pubkey-box">
+          <code class="pubkey-text" id="pubkey-display">加载中...</code>
+          <button class="btn btn-small" id="btn-copy-pubkey">复制</button>
+        </div>
+      </div>
+
+      <!-- 已连接设备 -->
+      <h2 class="section-title">已连接设备</h2>
+      <div class="card" id="devices-card">
+        <p class="muted-text" id="no-devices">暂无设备连接</p>
+      </div>
+    </section>
+
+    <!-- 日志页面 -->
+    <section class="page" id="page-logs">
+      <h1 class="page-title">日志</h1>
+      <div class="log-toolbar">
+        <div class="log-filters" id="log-filters">
+          <button class="filter-btn active" data-level="all">全部</button>
+          <button class="filter-btn" data-level="info">信息</button>
+          <button class="filter-btn" data-level="warn">警告</button>
+          <button class="filter-btn" data-level="error">错误</button>
+        </div>
+        <button class="btn btn-outline btn-small" id="btn-clear-logs">清屏</button>
+      </div>
+      <div class="log-container" id="log-container">
+        <p class="muted-text">暂无日志</p>
+      </div>
+    </section>
+
+    <!-- 设置页面 -->
+    <section class="page" id="page-settings">
+      <h1 class="page-title">设置</h1>
+      <div class="settings-list" id="settings-list">
+        <!-- JS 动态填充 -->
+      </div>
+      <button class="btn btn-primary" id="btn-save-settings">保存设置</button>
+    </section>
+  </main>
+</div>
+
+<!-- 底部状态栏 -->
+<footer class="statusbar">
+  <div class="statusbar-left">
+    <span class="status-dot-sm" id="footer-dot"></span>
+    <span id="footer-status-text">初始化中...</span>
+  </div>
+  <div class="statusbar-right">
+    <span>端口: <strong>8100</strong></span>
+    <span class="sep">│</span>
+    <span id="footer-uptime">运行时间: --</span>
+  </div>
+</footer>
+
+<script src="/main.js"></script>
+</body>
+</html>
