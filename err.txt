@@ -1,0 +1,8 @@
+2026/06/11 14:27:03 main.go:38: Sovexis Node v0.1.0 (构建时间: 2026-05-25)
+Usage of C:\Users\09624.QFYY\Sovexis_workspace\Sovexis_node\sovexis-node.exe:
+  -data-dir string
+    	数据目录 (default "/.sovexis-node/data")
+  -log-level string
+    	日志级别 (debug/info/warn/error) (default "info")
+  -port int
+    	HTTP 端口 (default 8100)

@@ -44,10 +44,11 @@ var (
 
 // SessionManager Noise IK 会话管理器
 type SessionManager struct {
-	mu        sync.RWMutex
-	sessions  map[string]*NoiseSession
-	staticKey [32]byte  // Ed25519 静态私钥
-	keysDir   string
+	mu           sync.RWMutex
+	sessions     map[string]*NoiseSession  // App 会话 (sessionID → session)
+	peerSessions map[string]*NoiseSession  // P2P 会话 (peerDid → session)
+	staticKey    [32]byte                  // Ed25519 静态私钥
+	keysDir      string
 }
 
 // NewSessionManager 创建会话管理器
@@ -147,12 +148,17 @@ func (sm *SessionManager) AcceptHandshake(initiatorPubKey []byte) (*NoiseSession
 	return session, nil
 }
 
-// deriveKey 派生密钥
-func deriveKey(secret []byte, info string) []byte {
+// DeriveKey 派生密钥（导出供外部使用）
+func DeriveKey(secret []byte, info string) []byte {
 	h := sha256.New()
 	h.Write(secret)
 	h.Write([]byte(info))
 	return h.Sum(nil)
+}
+
+// deriveKey 内部别名
+func deriveKey(secret []byte, info string) []byte {
+	return DeriveKey(secret, info)
 }
 
 // Decrypt 解密数据

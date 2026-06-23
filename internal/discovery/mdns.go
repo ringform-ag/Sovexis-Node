@@ -89,12 +89,7 @@ func (s *MdnsService) Start(ctx context.Context) error {
 	return nil
 }
 
-// Register 注册本地 Node 到 mDNS
-//
-// hashicorp/mdns 库不支持服务注册，仅支持服务发现。
-// 对于 Node 的使用场景，我们采用手动广告的方式：
-// 在 HTTP 端点 /discovery/nodes 中直接返回本地节点信息。
-// 实际的服务注册可以通过在本地文件或数据库中记录节点信息来实现。
+// Register 注册本地 Node 到 mDNS (NP-06a: 启用 mdns.Server 进行服务广播)
 func (s *MdnsService) Register(port int, did string) error {
 	s.mu.Lock()
 	s.port = port
@@ -102,9 +97,31 @@ func (s *MdnsService) Register(port int, did string) error {
 	s.localIP = s.getLocalIP()
 	s.mu.Unlock()
 
-	// hashicorp/mdns 仅支持发现，不支持注册
-	// 将节点信息写入本地记录，供其他节点发现
-	log.Printf("[Discovery] 节点信息已注册: %s:%d (DID: %s)", s.localIP.String(), port, did)
+	// NP-06a: 创建 mdns.Server 实际广播服务
+	hostname, _ := getHostname()
+	info := []string{
+		fmt.Sprintf("did=%s", did),
+		fmt.Sprintf("version=%s", "0.1.0"),
+		fmt.Sprintf("hostname=%s", hostname),
+	}
+	server, err := mdns.NewServer(&mdns.Config{
+		Zone: &mdns.MDNSService{
+			Instance: s.instanceName,
+			Service:  ServiceType,
+			Domain:   ServiceDomain,
+			Port:     port,
+			IPs:      []net.IP{s.localIP},
+			TXT:      info,
+		},
+	})
+	if err != nil {
+		log.Printf("[Discovery] mDNS 服务注册失败: %v", err)
+	} else {
+		s.mu.Lock()
+		s.server = server
+		s.mu.Unlock()
+		log.Printf("[Discovery] mDNS 已注册广播: %s:%d (DID: %s)", s.localIP.String(), port, did)
+	}
 
 	// 启动发现循环
 	go s.discoverLoop()

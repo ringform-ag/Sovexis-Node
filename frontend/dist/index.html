@@ -1,190 +1,180 @@
 <!DOCTYPE html>
 <html lang="zh">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Sovexis Node</title>
-  <link rel="stylesheet" href="/style.css">
-</head>
+<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0"><title>Sovexis Node</title><link rel="stylesheet" href="/style.css"></head>
 <body>
 
-<div class="layout">
-  <!-- 左侧导航 -->
-  <nav class="sidebar">
-    <div class="sidebar-brand">
-      <div class="logo-circle"></div>
-      <span class="brand-text">Sovexis Node</span>
+<!-- ═══════ 左侧图标栏 · 60px ═══════ -->
+<nav class="sidebar">
+  <div class="sb-logo-wrap">
+    <div class="sb-logo" id="sb-logo" title="节点头像"><span id="sb-logo-letter">S</span></div>
+  </div>
+  <div class="sb-nav">
+    <button class="sb-icon-btn active" data-page="chat" title="会话">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z"/></svg>
+    </button>
+    <button class="sb-icon-btn" data-page="tools" title="技能">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="2" y="7" width="20" height="10" rx="2"/><path d="M16 7V5a2 2 0 00-2-2h-4a2 2 0 00-2 2v2"/></svg>
+    </button>
+    <button class="sb-icon-btn" data-page="services" title="服务">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M14.7 6.3a1 1 0 000 1.4l1.6 1.6a1 1 0 001.4 0l3.77-3.77a6 6 0 01-7.94 7.94l-6.91 6.91a2.12 2.12 0 01-3-3l6.91-6.91a6 6 0 017.94-7.94l-3.76 3.76z"/></svg>
+    </button>
+    <button class="sb-icon-btn" data-page="network" title="网络">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 014 10 15.3 15.3 0 01-4 10A15.3 15.3 0 018 12 15.3 15.3 0 0112 2z"/></svg>
+    </button>
+    <button class="sb-icon-btn" data-page="node" title="节点">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="2" y="2" width="20" height="8" rx="2"/><rect x="2" y="14" width="20" height="8" rx="2"/><circle cx="6" cy="6" r="1"/><circle cx="6" cy="18" r="1"/></svg>
+    </button>
+  </div>
+  <div class="sb-spacer"></div>
+  <div class="sb-bottom">
+    <div class="sb-divider"></div>
+    <button class="sb-icon-btn" data-page="settings" title="设置">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 010 2.83 2 2 0 01-2.83 0l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg>
+    </button>
+  </div>
+</nav>
+
+<div class="main-area">
+  <header class="top-bar draggable">
+    <div class="top-title-group no-drag">
+      <span class="top-title" id="page-title">会话</span>
+      <span class="top-subtitle" id="page-subtitle">Sovexis Node 分布式智能节点平台</span>
     </div>
-
-    <div class="nav-items">
-      <button class="nav-item active" data-page="dashboard">
-        <span class="nav-icon nav-icon-dashboard"></span>
-        <span>仪表盘</span>
+    <div class="top-actions no-drag">
+      <button class="top-icon" id="theme-btn" title="明亮/暗黑模式">
+        <svg class="sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>
+        <svg class="moon" style="display:none" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M21 12.79A9 9 0 1111.21 3 7 7 0 0021 12.79z"/></svg>
       </button>
-      <button class="nav-item" data-page="services">
-        <span class="nav-icon nav-icon-services"></span>
-        <span>服务</span>
-      </button>
-      <button class="nav-item" data-page="storage">
-        <span class="nav-icon nav-icon-storage"></span>
-        <span>存储</span>
-      </button>
-      <button class="nav-item" data-page="network">
-        <span class="nav-icon nav-icon-network"></span>
-        <span>网络</span>
-      </button>
-      <button class="nav-item" data-page="logs">
-        <span class="nav-icon nav-icon-logs"></span>
-        <span>日志</span>
-      </button>
-      <button class="nav-item" data-page="settings">
-        <span class="nav-icon nav-icon-settings"></span>
-        <span>设置</span>
-      </button>
+      <button class="top-icon" id="menu-btn" title="菜单"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><polyline points="6 9 12 15 18 9"/></svg></button>
     </div>
-
-    <div class="sidebar-footer">
-      <div class="version-badge">v0.1.0</div>
+    <div class="dropdown" id="dropdown">
+      <div class="dd-row"><span>开机自启</span><button class="toggle" id="dd-auto-start"></button></div>
+      <div class="dd-row"><span>最小化到托盘</span><button class="toggle" id="dd-tray"></button></div>
+      <div class="dd-row" id="dd-about"><span>帮助与关于</span></div>
     </div>
-  </nav>
+  </header>
 
-  <!-- 右侧内容区 -->
-  <main class="content" id="content">
-    <!-- 仪表盘页面 -->
-    <section class="page active" id="page-dashboard">
-      <h1 class="page-title">仪表盘</h1>
-
-      <!-- 状态卡片区 -->
-      <div class="cards-row">
-        <div class="card status-card" id="card-status">
-          <div class="card-label">节点状态</div>
-          <div class="card-value" id="status-indicator">
-            <span class="status-dot status-loading"></span>
-            <span class="status-text">初始化中...</span>
+  <div class="stack-container" id="stack">
+    <!-- 会话页 · 两栏 + Agent 抽屉 -->
+    <section class="stack-page active" data-page="chat">
+      <div class="chat-layout">
+        <!-- 左栏：消息列表 -->
+        <div class="chat-left" id="chat-left" style="width:260px">
+          <div class="chat-left-top">
+            <select class="selector" id="sel-account"><option value="">加载账号…</option></select>
+          </div>
+          <div class="chat-left-list" id="chat-session-list">
           </div>
         </div>
-        <div class="card status-card" id="card-devices">
-          <div class="card-label">连接设备</div>
-          <div class="card-value">
-            <span class="card-number" id="device-count">0</span>
-            <span class="card-unit">台设备已连接</span>
+        <!-- 左/中分隔条 -->
+        <div class="chat-divider" id="chat-divider-l"></div>
+        <!-- 中栏：聊天框-铺满 -->
+         <div class="chat-center" id="chat-center">
+           <!-- 会话主题（可编辑） -->
+           <div class="chat-topic-row">
+            <div class="chat-topic-avatar" id="chat-topic-avatar"><span id="chat-topic-letter">S</span></div>
+            <div class="chat-topic-info">
+              <div class="chat-topic-name" id="chat-topic-name" contenteditable="true" spellcheck="false">本地管家</div>
+              <div class="chat-topic-sub" id="chat-topic-sub">本地节点 · <span id="chat-topic-status">离线</span></div>
+            </div>
+          </div>
+          <div class="chat-messages" id="chat-msgs"></div>
+          <div class="chat-bottom" id="chat-bottom-area">
+            <div class="chat-pills" id="chat-pills">
+              <button class="pill" data-qa="查一下我的存储使用情况">储存情况</button>
+              <button class="pill" data-qa="查一下我的信用评分">查看评分</button>
+              <button class="pill" data-qa="查一下目前的网络状态">网络状态</button>
+            </div>
+            <div class="chat-input-row">
+              <button class="chat-attach" id="btn-attach" title="附加文件"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21.44 11.05l-9.19 9.19a6 6 0 01-8.49-8.49l9.19-9.19a4 4 0 015.66 5.66l-9.2 9.19a2 2 0 01-2.83-2.83l8.49-8.48"/></svg></button>
+              <textarea class="chat-input" id="chat-input" placeholder="输入消息…" rows="1"></textarea>
+              <button class="btn-send" id="btn-send" disabled>发送</button>
+            </div>
           </div>
         </div>
-        <div class="card status-card" id="card-uptime">
-          <div class="card-label">运行时间</div>
-          <div class="card-value">
-            <span class="card-number" id="uptime-value">--</span>
-          </div>
+      </div>
+      <!-- Agent 抽屉：从最右侧向左滑出，toggle 在抽屉左边缘 -->
+      <div class="chat-agent-drawer" id="chat-agent-drawer">
+        <div class="chat-agent-toggle" id="chat-agent-toggle" title="Agent 交流">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2"><polyline points="10,2 4,8 10,14"/></svg>
         </div>
-      </div>
-
-      <!-- 服务状态区 -->
-      <h2 class="section-title">服务状态</h2>
-      <div class="services-list" id="services-list">
-        <!-- JS 动态填充 -->
-      </div>
-
-      <!-- 快速操作区 -->
-      <h2 class="section-title">快速操作</h2>
-      <div class="actions-row">
-        <button class="btn btn-outline" id="btn-restart">
-          <span class="btn-icon btn-icon-restart"></span>
-          重启节点
-        </button>
-        <button class="btn btn-danger" id="btn-stop">
-          <span class="btn-icon btn-icon-stop"></span>
-          停止节点
-        </button>
-      </div>
-    </section>
-
-    <!-- 服务页面 -->
-    <section class="page" id="page-services">
-      <h1 class="page-title">服务管理</h1>
-      <div class="services-detail" id="services-detail">
-        <!-- JS 动态填充 -->
-      </div>
-    </section>
-
-    <!-- 存储页面 -->
-    <section class="page" id="page-storage">
-      <h1 class="page-title">存储</h1>
-      <div class="card">
-        <div class="storage-info">
-          <div class="storage-item">
-            <span class="storage-label">数据目录</span>
-            <span class="storage-value" id="storage-dir">--</span>
-          </div>
-          <div class="storage-item">
-            <span class="storage-label">分片数量</span>
-            <span class="storage-value">--</span>
+        <div class="chat-agent-inner" id="chat-agent-inner">
+          <div class="chat-right" id="chat-right">
+            <div class="chat-right-placeholder">
+              <button class="chat-right-add" id="btn-agent-add" title="添加Agent交流">+</button>
+              <span>Agent 交流</span>
+            </div>
           </div>
         </div>
       </div>
     </section>
-
-    <!-- 网络页面 -->
-    <section class="page" id="page-network">
-      <h1 class="page-title">网络</h1>
-
-      <!-- 公钥展示 -->
-      <div class="card">
-        <h2 class="section-title">节点公钥</h2>
-        <p class="help-text">将此公钥粘贴到 Sovexis App「我的节点」页面以连接。</p>
-        <div class="pubkey-box">
-          <code class="pubkey-text" id="pubkey-display">加载中...</code>
-          <button class="btn btn-small" id="btn-copy-pubkey">复制</button>
-        </div>
-      </div>
-
-      <!-- 已连接设备 -->
-      <h2 class="section-title">已连接设备</h2>
-      <div class="card" id="devices-card">
-        <p class="muted-text" id="no-devices">暂无设备连接</p>
-      </div>
-    </section>
-
-    <!-- 日志页面 -->
-    <section class="page" id="page-logs">
-      <h1 class="page-title">日志</h1>
-      <div class="log-toolbar">
-        <div class="log-filters" id="log-filters">
-          <button class="filter-btn active" data-level="all">全部</button>
-          <button class="filter-btn" data-level="info">信息</button>
-          <button class="filter-btn" data-level="warn">警告</button>
-          <button class="filter-btn" data-level="error">错误</button>
-        </div>
-        <button class="btn btn-outline btn-small" id="btn-clear-logs">清屏</button>
-      </div>
-      <div class="log-container" id="log-container">
-        <p class="muted-text">暂无日志</p>
-      </div>
-    </section>
-
-    <!-- 设置页面 -->
-    <section class="page" id="page-settings">
-      <h1 class="page-title">设置</h1>
-      <div class="settings-list" id="settings-list">
-        <!-- JS 动态填充 -->
-      </div>
-      <button class="btn btn-primary" id="btn-save-settings">保存设置</button>
-    </section>
-  </main>
+    <section class="stack-page" data-page="tools"><div class="page-inner" id="tools-content"></div></section>
+    <section class="stack-page" data-page="services"><div class="page-inner" id="services-content"></div></section>
+    <section class="stack-page" data-page="network"><div class="page-inner" id="network-content"></div></section>
+    <section class="stack-page" data-page="node"><div class="page-inner" id="node-content"></div></section>
+    <section class="stack-page" data-page="settings"><div class="page-inner" id="stg-stack-content"></div></section>
+  </div>
 </div>
 
-<!-- 底部状态栏 -->
-<footer class="statusbar">
-  <div class="statusbar-left">
-    <span class="status-dot-sm" id="footer-dot"></span>
-    <span id="footer-status-text">初始化中...</span>
-  </div>
-  <div class="statusbar-right">
-    <span>端口: <strong>8100</strong></span>
-    <span class="sep">│</span>
-    <span id="footer-uptime">运行时间: --</span>
-  </div>
-</footer>
+<!-- 管家飞出于菜单 -->
+<div class="steward-flyout" id="steward-flyout">
+  <button class="steward-fly-item" data-sk="personality"><span>人格</span></button>
+  <button class="steward-fly-item" data-sk="tools-stg"><span>工具与技能</span></button>
+  <button class="steward-fly-item" data-sk="learning"><span>学习与记忆</span></button>
+  <button class="steward-fly-item" data-sk="model"><span>模型</span></button>
+  <button class="steward-fly-item" data-sk="about"><span>关于</span></button>
+</div>
 
+<!-- 设置模态 -->
+<div class="modal" id="modal-settings">
+  <div class="modal-backdrop" id="modal-settings-backdrop"></div>
+  <div class="modal-window" style="width:800px;height:600px">
+    <div class="modal-titlebar">Sovexis Node · 设置<span class="modal-close" data-close="settings">×</span></div>
+    <div class="modal-body">
+      <div class="modal-sidebar" id="settings-nav">
+        <button class="settings-nav-item active" data-sec="network">网络</button>
+        <button class="settings-nav-item" data-sec="storage">存储</button>
+        <button class="settings-nav-item" data-sec="node">节点</button>
+        <button class="settings-nav-item" data-sec="steward">管家配置</button>
+      </div>
+      <div class="modal-content" id="settings-content"></div>
+    </div>
+  </div>
+</div>
+
+<!-- 关于模态 -->
+<div class="modal" id="modal-about">
+  <div class="modal-backdrop" id="modal-about-backdrop"></div>
+  <div class="modal-window" style="width:800px;height:600px">
+    <div class="modal-titlebar">Sovexis Node · 关于<span class="modal-close" data-close="about">×</span></div>
+    <div class="modal-body" style="flex-direction:column">
+      <div class="modal-content" id="about-content" style="padding:20px 24px"></div>
+    </div>
+  </div>
+</div>
+
+<!-- 节点信息模态 -->
+<div class="modal" id="modal-nodeinfo">
+  <div class="modal-backdrop" id="modal-nodeinfo-backdrop"></div>
+  <div class="modal-window" style="width:400px;height:320px">
+    <div class="modal-titlebar">节点信息<span class="modal-close" data-close="nodeinfo">×</span></div>
+    <div class="modal-body" id="nodeinfo-body" style="padding:16px"></div>
+  </div>
+</div>
+
+<!-- 技能管理模态 -->
+<div class="modal" id="modal-skillmgmt">
+  <div class="modal-backdrop" id="modal-skillmgmt-backdrop"></div>
+  <div class="modal-window" style="width:780px;height:560px">
+    <div class="modal-titlebar"><span id="skillmgmt-title">技能管理</span><span class="modal-close" data-close="skillmgmt">×</span></div>
+    <div class="modal-body" id="skillmgmt-body" style="padding:20px;display:flex;align-items:center;justify-content:center;color:var(--text-hint);font-size:14px">
+      管理面板内容待设计
+    </div>
+  </div>
+</div>
+
+<script src="/js/settings.js"></script>
+<script src="/js/nodeinfo.js"></script>
 <script src="/main.js"></script>
 </body>
 </html>

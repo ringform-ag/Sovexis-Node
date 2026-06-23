@@ -47,25 +47,29 @@ func TestScorer_RecordFraud(t *testing.T) {
 	scorer.RecordFraud("bad-node")
 
 	score, level := scorer.GetScore("bad-node")
-	// 欺诈检测: 50 + (-999) = -949
-	if score != InitialScore+ScoreFraudDetected {
-		t.Errorf("期望欺诈评分 %d，实际 %d", InitialScore+ScoreFraudDetected, score)
+	// 欺诈检测: delta = -999 <= -100 → IsMalicious = true, score = 0
+	if score != 0 {
+		t.Errorf("恶意节点评分应为 0，实际 %d", score)
 	}
 	if level != string(LevelFrozen) {
 		t.Errorf("期望冻结级别 %s，实际 %s", LevelFrozen, level)
+	}
+	// Verify IsBlacklisted
+	if !scorer.IsBlacklisted("bad-node") {
+		t.Error("恶意节点应被标记为黑名单")
 	}
 }
 
 func TestScorer_ScoreClamping(t *testing.T) {
 	scorer := NewScorer()
 
-	// 多次成功应限制在 100
+	// 多次成功应限制在 200（Phase 2: 服务商维度扩展后上限提高）
 	for i := 0; i < 20; i++ {
 		scorer.RecordStoreSuccess("high-node")
 	}
 	score, _ := scorer.GetScore("high-node")
-	if score > 100 {
-		t.Errorf("评分不应超过 100，实际 %d", score)
+	if score > 200 {
+		t.Errorf("评分不应超过 200，实际 %d", score)
 	}
 }
 
@@ -126,29 +130,30 @@ func TestNodeScore_Marshal_Unmarshal(t *testing.T) {
 }
 
 func TestPebbleScoreStore(t *testing.T) {
-	// 创建临时目录
 	tmpDir, err := os.MkdirTemp("", "trust-test-*")
 	if err != nil {
 		t.Fatalf("创建临时目录失败: %v", err)
 	}
 	defer os.RemoveAll(tmpDir)
 
-	// 创建存储
 	store, err := NewScoreStore(tmpDir)
 	if err != nil {
 		t.Fatalf("创建存储失败: %v", err)
 	}
 	defer store.Close()
 
-	// 测试保存和加载
-	score := &NodeScore{
-		NodeID:     "peer-node-1",
-		Score:      85,
-		Level:      LevelNormal,
-		LastUpdate: time.Now(),
+	// 测试保存和加载 CreditProfile
+	profile := &CreditProfile{
+		NodeDID:     "peer-node-1",
+		Score:       85,
+		Level:       5,
+		Experience:  5000,
+		AuditStatus: AuditObserving,
+		CreatedAt:   time.Now(),
+		UpdatedAt:   time.Now(),
 	}
 
-	if err := store.Save("peer-node-1", score); err != nil {
+	if err := store.Save("peer-node-1", profile); err != nil {
 		t.Fatalf("Save 失败: %v", err)
 	}
 
@@ -164,11 +169,11 @@ func TestPebbleScoreStore(t *testing.T) {
 	}
 
 	// 测试加载不存在的记录
-	nilScore, err := store.Load("non-existent")
+	nilProfile, err := store.Load("non-existent")
 	if err != nil {
 		t.Fatalf("Load 不存在的记录失败: %v", err)
 	}
-	if nilScore != nil {
+	if nilProfile != nil {
 		t.Error("不存在的记录应返回 nil")
 	}
 }
@@ -186,15 +191,18 @@ func TestPebbleScoreStore_LoadAll(t *testing.T) {
 	}
 	defer store.Close()
 
-	// 保存多个评分
+	// 保存多个 CreditProfile
 	for i := 1; i <= 5; i++ {
-		score := &NodeScore{
-			NodeID:     "node-" + string(rune('0'+i)),
-			Score:      50 + i*10,
-			Level:      LevelNormal,
-			LastUpdate: time.Now(),
+		nodeDid := "node-" + string(rune('0'+i))
+		profile := &CreditProfile{
+			NodeDID:     nodeDid,
+			Score:       50 + i*10,
+			Level:       i,
+			AuditStatus: AuditObserving,
+			CreatedAt:   time.Now(),
+			UpdatedAt:   time.Now(),
 		}
-		if err := store.Save(score.NodeID, score); err != nil {
+		if err := store.Save(nodeDid, profile); err != nil {
 			t.Fatalf("Save 失败: %v", err)
 		}
 	}

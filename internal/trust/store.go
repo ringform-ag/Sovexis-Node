@@ -1,199 +1,180 @@
-// Package trust 实现了信任评分系统
+// Package trust implements trust scoring persistence.
 package trust
 
 import (
-	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
-	"sync"
 	"time"
 
 	"github.com/cockroachdb/pebble"
 )
 
 const (
-	scoreBucket = "trust-scores"
-	dbName      = "trust"
+	profileBucket = "credit-profiles"
+	dbName        = "trust"
 )
 
-// ScoreStore 信任评分持久化存储接口
-type ScoreStore interface {
-	// Save 保存节点评分
-	Save(nodeID string, score *NodeScore) error
-	// Load 加载节点评分
-	Load(nodeID string) (*NodeScore, error)
-	// LoadAll 加载所有节点评分
-	LoadAll() (map[string]*NodeScore, error)
-	// Delete 删除节点评分
-	Delete(nodeID string) error
-	// Close 关闭存储
-	Close() error
+// NodeScore retained for backwards compatibility (existing tests + api use).
+type NodeScore struct {
+	NodeID     string
+	Score      int
+	Level      ScoreLevel
+	LastUpdate interface{}
 }
 
-// PebbleScoreStore Pebble 实现
+// ── PebbleScoreStore implements CreditStore ──
+
 type PebbleScoreStore struct {
-	mu sync.RWMutex
 	db *pebble.DB
 }
 
-// NewScoreStore 创建评分存储
+// NewScoreStore creates a Pebble-backed score store.
 func NewScoreStore(dataDir string) (*PebbleScoreStore, error) {
 	dbDir := filepath.Join(dataDir, dbName)
-
 	if err := os.MkdirAll(dbDir, 0700); err != nil {
-		return nil, fmt.Errorf("创建信任数据库目录失败: %w", err)
+		return nil, fmt.Errorf("create trust db dir: %w", err)
 	}
-
 	db, err := pebble.Open(dbDir, nil)
 	if err != nil {
-		return nil, fmt.Errorf("打开信任 Pebble 数据库失败: %w", err)
+		return nil, fmt.Errorf("open trust db: %w", err)
 	}
-
-	return &PebbleScoreStore{
-		db: db,
-	}, nil
+	return &PebbleScoreStore{db: db}, nil
 }
 
-// Save 保存节点评分到数据库
-func (s *PebbleScoreStore) Save(nodeID string, score *NodeScore) error {
-	if score == nil {
-		return errors.New("评分数据为空")
-	}
+func makeProfileKey(nodeDid string) []byte {
+	return []byte(profileBucket + "/" + nodeDid)
+}
 
-	data, err := score.Marshal()
+// Save persists a credit profile.
+func (s *PebbleScoreStore) Save(nodeDid string, profile *CreditProfile) error {
+	if profile == nil {
+		return errors.New("nil profile")
+	}
+	data, err := profile.Marshal()
 	if err != nil {
-		return fmt.Errorf("序列化评分失败: %w", err)
+		return fmt.Errorf("marshal profile: %w", err)
 	}
-
-	key := []byte(scoreBucket + "/" + nodeID)
-	return s.db.Set(key, data, pebble.Sync)
+	return s.db.Set(makeProfileKey(nodeDid), data, pebble.Sync)
 }
 
-// Load 从数据库加载节点评分
-func (s *PebbleScoreStore) Load(nodeID string) (*NodeScore, error) {
-	key := []byte(scoreBucket + "/" + nodeID)
-	data, closer, err := s.db.Get(key)
+// Load retrieves a credit profile.
+func (s *PebbleScoreStore) Load(nodeDid string) (*CreditProfile, error) {
+	val, closer, err := s.db.Get(makeProfileKey(nodeDid))
 	if err != nil {
 		if errors.Is(err, pebble.ErrNotFound) {
-			return nil, nil // 不存在时返回 nil
+			return nil, nil
 		}
-		return nil, fmt.Errorf("加载评分失败: %w", err)
+		return nil, fmt.Errorf("load profile: %w", err)
 	}
 	defer closer.Close()
 
-	score := &NodeScore{}
-	if err := score.Unmarshal(data); err != nil {
-		return nil, fmt.Errorf("反序列化评分失败: %w", err)
+	p := &CreditProfile{}
+	if err := p.Unmarshal(val); err != nil {
+		return nil, fmt.Errorf("unmarshal profile: %w", err)
 	}
-
-	return score, nil
+	return p, nil
 }
 
-// LoadAll 加载所有节点评分
-func (s *PebbleScoreStore) LoadAll() (map[string]*NodeScore, error) {
-	scores := make(map[string]*NodeScore)
-
+// LoadAll retrieves all credit profiles.
+func (s *PebbleScoreStore) LoadAll() (map[string]*CreditProfile, error) {
+	result := make(map[string]*CreditProfile)
 	iter, err := s.db.NewIter(nil)
 	if err != nil {
-		return nil, fmt.Errorf("创建迭代器失败: %w", err)
+		return nil, err
 	}
 	defer iter.Close()
 
-	prefix := []byte(scoreBucket + "/")
+	prefix := []byte(profileBucket + "/")
 	for iter.SeekGE(prefix); iter.Valid(); iter.Next() {
-		key := iter.Key()
+		key := string(iter.Key())
 		if len(key) <= len(prefix) {
 			continue
 		}
-
-		// 提取 nodeID
-		nodeID := string(key[len(prefix):])
-		if nodeID == "" {
+		nodeDid := key[len(prefix):]
+		if nodeDid == "" {
 			continue
 		}
-
-		score := &NodeScore{}
-		if err := score.Unmarshal(iter.Value()); err != nil {
-			continue // 跳过无效数据
+		p := &CreditProfile{}
+		if err := p.Unmarshal(iter.Value()); err != nil {
+			continue
 		}
-		scores[nodeID] = score
+		result[nodeDid] = p
 	}
-
-	return scores, nil
+	return result, nil
 }
 
-// Delete 删除节点评分
-func (s *PebbleScoreStore) Delete(nodeID string) error {
-	key := []byte(scoreBucket + "/" + nodeID)
-	return s.db.Delete(key, pebble.Sync)
+// Delete removes a credit profile.
+func (s *PebbleScoreStore) Delete(nodeDid string) error {
+	return s.db.Delete(makeProfileKey(nodeDid), pebble.Sync)
 }
 
-// Close 关闭数据库
+// Close closes the database.
 func (s *PebbleScoreStore) Close() error {
 	return s.db.Close()
 }
 
-// Marshal 序列化 NodeScore
-func (n *NodeScore) Marshal() ([]byte, error) {
-	// 格式: NodeID长度(4) + NodeID + Score(4) + Level长度(4) + Level + LastUpdate(8)
-	nodeIDBytes := []byte(n.NodeID)
-	levelBytes := []byte(n.Level)
-
-	size := 4 + len(nodeIDBytes) + 4 + 4 + len(levelBytes) + 8
-	data := make([]byte, size)
-	offset := 0
-
-	// NodeID
-	binary.BigEndian.PutUint32(data[offset:], uint32(len(nodeIDBytes)))
-	offset += 4
-	copy(data[offset:], nodeIDBytes)
-	offset += len(nodeIDBytes)
-
-	// Score
-	binary.BigEndian.PutUint32(data[offset:], uint32(n.Score))
-	offset += 4
-
-	// Level
-	binary.BigEndian.PutUint32(data[offset:], uint32(len(levelBytes)))
-	offset += 4
-	copy(data[offset:], levelBytes)
-	offset += len(levelBytes)
-
-	// LastUpdate UnixNano
-	binary.BigEndian.PutUint64(data[offset:], uint64(n.LastUpdate.UnixNano()))
-
-	return data, nil
+// AppendHistory appends a score change record (CR-08).
+func (s *PebbleScoreStore) AppendHistory(record ScoreHistoryRecord) error {
+	data, err := json.Marshal(record)
+	if err != nil { return err }
+	key := []byte(fmt.Sprintf("history/%s/%d", record.NodeDid, record.Timestamp))
+	return s.db.Set(key, data, pebble.Sync)
 }
 
-// Unmarshal 反序列化 NodeScore
-func (n *NodeScore) Unmarshal(data []byte) error {
-	if len(data) < 20 {
-		return errors.New("数据长度不足")
+// QueryHistory queries score change records for a node (CR-08).
+func (s *PebbleScoreStore) QueryHistory(nodeDid string, start, end int64, limit int) ([]ScoreHistoryRecord, error) {
+	var result []ScoreHistoryRecord
+	prefix := []byte(fmt.Sprintf("history/%s/", nodeDid))
+	iter, err := s.db.NewIter(nil)
+	if err != nil { return nil, err }
+	defer iter.Close()
+	for iter.SeekGE(prefix); iter.Valid(); iter.Next() {
+		var r ScoreHistoryRecord
+		if json.Unmarshal(iter.Value(), &r) != nil { continue }
+		if start > 0 && r.Timestamp < start { continue }
+		if end > 0 && r.Timestamp > end { break }
+		result = append(result, r)
+		if limit > 0 && len(result) >= limit { break }
 	}
+	return result, nil
+}
 
-	offset := 0
+var _ = json.Marshal // ensure import used
 
-	// NodeID
-	nodeIDLen := int(binary.BigEndian.Uint32(data[offset:]))
-	offset += 4
-	n.NodeID = string(data[offset : offset+nodeIDLen])
-	offset += nodeIDLen
+// ── NodeScore Marshal/Unmarshal (backwards compatible) ──
 
-	// Score
-	n.Score = int(binary.BigEndian.Uint32(data[offset:]))
-	offset += 4
+func (n *NodeScore) Marshal() ([]byte, error) {
+	type alias struct {
+		NodeID     string `json:"nodeID"`
+		Score      int    `json:"score"`
+		Level      string `json:"level"`
+		LastUpdate int64  `json:"lastUpdate"`
+	}
+	var ts int64
+	if t, ok := n.LastUpdate.(time.Time); ok {
+		ts = t.UnixNano()
+	}
+	a := alias{NodeID: n.NodeID, Score: n.Score, Level: string(n.Level), LastUpdate: ts}
+	return json.Marshal(a)
+}
 
-	// Level
-	levelLen := int(binary.BigEndian.Uint32(data[offset:]))
-	offset += 4
-	n.Level = ScoreLevel(data[offset : offset+levelLen])
-	offset += levelLen
-
-	// LastUpdate
-	ts := int64(binary.BigEndian.Uint64(data[offset:]))
-	n.LastUpdate = time.Unix(0, ts)
-
+func (n *NodeScore) Unmarshal(data []byte) error {
+	type alias struct {
+		NodeID     string `json:"nodeID"`
+		Score      int    `json:"score"`
+		Level      string `json:"level"`
+		LastUpdate int64  `json:"lastUpdate"`
+	}
+	var a alias
+	if err := json.Unmarshal(data, &a); err != nil {
+		return err
+	}
+	n.NodeID = a.NodeID
+	n.Score = a.Score
+	n.Level = ScoreLevel(a.Level)
+	n.LastUpdate = time.Unix(0, a.LastUpdate)
 	return nil
 }

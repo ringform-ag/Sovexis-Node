@@ -6,6 +6,7 @@ import (
 	"crypto/cipher"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -57,11 +58,20 @@ type PoStProof struct {
 	Timestamp int64
 }
 
+type storeReceiptExtended struct {
+	StoreReceipt
+	ShardCount   int      `json:"shardCount"`
+	DataCount    int      `json:"dataCount"`
+	ShardHashes  []string `json:"shardHashes"`
+}
+
+// PebbleProvider 加密分片存储 (P0.3: 纠删码支持)
 type PebbleProvider struct {
 	mu       sync.RWMutex
 	db       *pebble.DB
 	encryptK []byte
 	dataDir  string
+	encoder  *ErasureEncoder
 }
 
 func NewProvider(dataDir string) (*PebbleProvider, error) {
@@ -78,10 +88,17 @@ func NewProvider(dataDir string) (*PebbleProvider, error) {
 
 	encryptK := deriveKey([]byte(dataDir), keyInfo)
 
+	encoder, err := NewErasureEncoder()
+	if err != nil {
+		db.Close()
+		return nil, fmt.Errorf("创建纠删码编码器失败: %w", err)
+	}
+
 	return &PebbleProvider{
 		db:       db,
 		encryptK: encryptK,
 		dataDir:  dataDir,
+		encoder:  encoder,
 	}, nil
 }
 
@@ -103,23 +120,35 @@ func (p *PebbleProvider) Store(shardID string, data []byte) (*StoreReceipt, erro
 		return nil, ErrInvalidData
 	}
 
-	encrypted, err := p.encrypt(data)
+	// P0.3: 纠删码编码
+	shards, err := p.encoder.Encode(shardID, data)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrEncryptionFailed, err)
+		return nil, fmt.Errorf("纠删码编码失败: %w", err)
 	}
 
+	// 每个分片独立加密后存储
+	shardHashes := make([]string, len(shards))
+	for i, shard := range shards {
+		encrypted, encErr := p.encrypt(shard.Data)
+		if encErr != nil {
+			return nil, fmt.Errorf("加密分片 %d 失败: %w", i, encErr)
+		}
+
+		key := []byte(fmt.Sprintf("%s/%s/%d", shardsBucket, shardID, i))
+		if setErr := p.db.Set(key, encrypted, pebble.Sync); setErr != nil {
+			return nil, fmt.Errorf("存储分片 %d 失败: %w", i, setErr)
+		}
+		shardHashes[i] = fmt.Sprintf("%x", shard.Hash)
+	}
+
+	// 存储元数据（记录原始数据大小，用于 Decode 后修剪零填充）
 	h := sha256.Sum256(data)
-
-	key := []byte(shardsBucket + "/" + shardID)
-	if err := p.db.Set(key, encrypted, pebble.Sync); err != nil {
-		return nil, fmt.Errorf("存储失败: %w", err)
-	}
-
 	meta := &ShardMeta{
-		ShardID:   shardID,
-		Size:      int64(len(data)),
-		Hash:      h[:],
-		CreatedAt: time.Now().Unix(),
+		ShardID:      shardID,
+		Size:         int64(len(data)),
+		Hash:         h[:],
+		OriginalSize: int64(len(data)),
+		CreatedAt:    time.Now().Unix(),
 	}
 	metaKey := []byte(metaBucket + "/" + shardID)
 	metaData, _ := meta.Marshal()
@@ -139,33 +168,74 @@ func (p *PebbleProvider) Retrieve(shardID string) ([]byte, error) {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 
-	key := []byte(shardsBucket + "/" + shardID)
-	encrypted, closer, err := p.db.Get(key)
-	if err != nil {
-		if errors.Is(err, pebble.ErrNotFound) {
-			return nil, ErrShardNotFound
+	// 读取元数据获取原始数据大小
+	meta, metaErr := p.getMeta(shardID)
+	originalSize := int64(0)
+	if metaErr == nil {
+		originalSize = meta.OriginalSize
+	}
+
+	// P0.3: 读取纠删码分片并重建
+	shards := make([]Shard, 0, ErasureTotalShards)
+	for i := 0; i < ErasureTotalShards; i++ {
+		key := []byte(fmt.Sprintf("%s/%s/%d", shardsBucket, shardID, i))
+		encrypted, closer, err := p.db.Get(key)
+		if err != nil {
+			continue // 允许缺少部分分片
 		}
-		return nil, fmt.Errorf("检索失败: %w", err)
-	}
-	defer closer.Close()
 
-	plaintext, err := p.decrypt(encrypted)
+		plaintext, decErr := p.decrypt(encrypted)
+		closer.Close()
+		if decErr != nil {
+			continue
+		}
+
+		checksum := sha256.Sum256(plaintext)
+		shards = append(shards, Shard{
+			DataID: shardID,
+			Index:  i,
+			Data:   plaintext,
+			Hash:   checksum[:],
+		})
+	}
+
+	if len(shards) < ErasureDataShards {
+		return nil, ErrShardNotFound
+	}
+
+	data, err := p.encoder.Decode(shardID, shards)
 	if err != nil {
-		return nil, fmt.Errorf("解密失败: %w", err)
+		return nil, fmt.Errorf("纠删码重建失败: %w", err)
 	}
 
-	return plaintext, nil
+	// 修剪末尾零填充：恢复数据长度为编码前原始长度
+	if originalSize > 0 && int64(len(data)) > originalSize {
+		data = data[:originalSize]
+	}
+
+	return data, nil
 }
 
 func (p *PebbleProvider) Delete(shardID string) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
-	key := []byte(shardsBucket + "/" + shardID)
-	if err := p.db.Delete(key, pebble.Sync); err != nil {
-		return fmt.Errorf("删除失败: %w", err)
+	// 读取元数据获取总分片数
+	_, err := p.getMeta(shardID)
+	if err != nil {
+		// 元数据不存在也可能有旧格式数据，尝试删除旧 key
+		oldKey := []byte(shardsBucket + "/" + shardID)
+		p.db.Delete(oldKey, pebble.Sync)
+		return nil
 	}
 
+	// 遍历删除所有子分片 shard:{ID}:0 .. shard:{ID}:N-1
+	for i := 0; i < ErasureTotalShards; i++ {
+		subKey := []byte(fmt.Sprintf("%s/%s/%d", shardsBucket, shardID, i))
+		p.db.Delete(subKey, pebble.Sync)
+	}
+
+	// 删除元数据
 	metaKey := []byte(metaBucket + "/" + shardID)
 	if err := p.db.Delete(metaKey, pebble.Sync); err != nil && !errors.Is(err, pebble.ErrNotFound) {
 		return fmt.Errorf("删除元数据失败: %w", err)
@@ -202,29 +272,27 @@ func (p *PebbleProvider) GeneratePoSt(shardID string, challenge []byte) (*PoStPr
 }
 
 func (p *PebbleProvider) VerifyPoSt(proof *PoStProof) bool {
-	if proof == nil {
-		return false
-	}
-
+	if proof == nil { return false }
 	// 检查时间戳是否过期 (24小时)
-	if time.Now().Unix()-proof.Timestamp > 86400 {
-		return false
-	}
-
+	if time.Now().Unix()-proof.Timestamp > 86400 { return false }
 	// 检查响应长度 (SHA-256 = 32 bytes)
-	if len(proof.Response) != 32 {
-		return false
-	}
-
+	if len(proof.Response) != 32 { return false }
 	// 检查挑战是否为空
-	if len(proof.Challenge) == 0 {
-		return false
-	}
+	if len(proof.Challenge) == 0 { return false }
 
-	// 简化验证: 检查响应格式正确且未过期
-	// 注意: 完整验证需要重新计算 hash 并比对
-	// 但由于 VerifyPoSt 无法访问原始 shard hash，这里做基本检查
-	return true
+	// PS-04a: 完整验证 — 获取原始 shard hash 并重新计算比对
+	meta, err := p.getMeta(proof.ShardID)
+	if err != nil { return false }
+
+	expected := make([]byte, 0, len(proof.Challenge)+len(meta.Hash)+8)
+	expected = append(expected, proof.Challenge...)
+	expected = append(expected, meta.Hash...)
+	var ts [8]byte
+	binary.BigEndian.PutUint64(ts[:], uint64(meta.CreatedAt))
+	expected = append(expected, ts[:]...)
+	expectedHash := sha256.Sum256(expected)
+
+	return subtle.ConstantTimeCompare(expectedHash[:], proof.Response) == 1
 }
 
 func (p *PebbleProvider) Close() error {
@@ -293,14 +361,15 @@ func (p *PebbleProvider) getMeta(shardID string) (*ShardMeta, error) {
 }
 
 type ShardMeta struct {
-	ShardID   string
-	Size      int64
-	Hash      []byte
-	CreatedAt int64
+	ShardID      string
+	Size         int64
+	Hash         []byte
+	OriginalSize int64
+	CreatedAt    int64
 }
 
 func (m *ShardMeta) Marshal() ([]byte, error) {
-	size := 4 + len(m.ShardID) + 8 + 4 + len(m.Hash) + 8
+	size := 4 + len(m.ShardID) + 8 + 4 + len(m.Hash) + 8 + 8
 	data := make([]byte, size)
 	offset := 0
 
@@ -317,28 +386,57 @@ func (m *ShardMeta) Marshal() ([]byte, error) {
 	copy(data[offset:], m.Hash)
 	offset += len(m.Hash)
 
+	binary.BigEndian.PutUint64(data[offset:], uint64(m.OriginalSize))
+	offset += 8
+
 	binary.BigEndian.PutUint64(data[offset:], uint64(m.CreatedAt))
 
 	return data, nil
 }
 
 func (m *ShardMeta) Unmarshal(data []byte) error {
+	minLen := 4 + 8 + 4 + 8 + 8
+	if len(data) < minLen {
+		return errors.New("数据长度不足")
+	}
+
 	offset := 0
 
 	shardIDLen := binary.BigEndian.Uint32(data[offset:])
 	offset += 4
+	if offset+int(shardIDLen) > len(data) {
+		return errors.New("数据格式错误")
+	}
 	m.ShardID = string(data[offset : offset+int(shardIDLen)])
 	offset += int(shardIDLen)
 
+	if offset+8 > len(data) {
+		return errors.New("数据格式错误")
+	}
 	m.Size = int64(binary.BigEndian.Uint64(data[offset:]))
 	offset += 8
 
+	if offset+4 > len(data) {
+		return errors.New("数据格式错误")
+	}
 	hashLen := binary.BigEndian.Uint32(data[offset:])
 	offset += 4
+	if offset+int(hashLen) > len(data) {
+		return errors.New("数据格式错误")
+	}
 	m.Hash = make([]byte, hashLen)
 	copy(m.Hash, data[offset:offset+int(hashLen)])
 	offset += int(hashLen)
 
+	if offset+8 > len(data) {
+		return errors.New("数据格式错误")
+	}
+	m.OriginalSize = int64(binary.BigEndian.Uint64(data[offset:]))
+	offset += 8
+
+	if offset+8 > len(data) {
+		return errors.New("数据格式错误")
+	}
 	m.CreatedAt = int64(binary.BigEndian.Uint64(data[offset:]))
 
 	return nil

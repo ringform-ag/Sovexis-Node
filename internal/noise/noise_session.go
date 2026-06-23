@@ -2,6 +2,7 @@ package noise
 
 import (
 	"crypto/subtle"
+	"net"
 	"sync"
 	"time"
 )
@@ -16,6 +17,9 @@ type NoiseSession struct {
 	MessageCount  int64     // 消息计数
 	peerPubKey    []byte    // 对端静态公钥
 	ephemeralPub  []byte    // 对端临时公钥
+	PeerAddress   string    // P2P 对等节点地址 (host:port)
+	PeerConn      net.Conn  // NP-01a: P2P TCP连接 (用于实际网络写入)
+	isP2P         bool      // 是否为 P2P 会话（区别于 App 会话）
 
 	mu sync.RWMutex // 保护密钥
 }
@@ -35,6 +39,13 @@ func (s *NoiseSession) incrementMessageCount() {
 	s.mu.Lock()
 	s.MessageCount++
 	s.mu.Unlock()
+}
+
+// SetPeerConn attaches a TCP connection for P2P message sending (NP-01a).
+func (s *NoiseSession) SetPeerConn(conn net.Conn) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.PeerConn = conn
 }
 
 // clearKeys 安全擦除密钥材料

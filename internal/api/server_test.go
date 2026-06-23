@@ -118,7 +118,11 @@ func TestTrustScore(t *testing.T) {
 		t.Errorf("期望状态码 %d，实际 %d", http.StatusOK, w.Code)
 	}
 
-	var resp ScoreResponse
+	var resp struct {
+		NodeID string `json:"nodeID"`
+		Score  int    `json:"score"`
+		Level  string `json:"level"`
+	}
 	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
 		t.Fatalf("解析响应失败: %v", err)
 	}

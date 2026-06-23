@@ -4,11 +4,7 @@ package api
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"encoding/base64"
-	"encoding/hex"
-	"errors"
-	"fmt"
 	"io"
 	"log"
 	"net/http"
@@ -18,27 +14,55 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
+	creds "github.com/sovexis/node/internal/butler/credential"
 	"github.com/sovexis/node/internal/discovery"
+	seclog "github.com/sovexis/node/internal/log"
+	"github.com/sovexis/node/internal/node"
 	"github.com/sovexis/node/internal/noise"
+	"github.com/sovexis/node/internal/p2p"
+	"github.com/sovexis/node/internal/payment"
+	"github.com/sovexis/node/internal/steward"
 	"github.com/sovexis/node/internal/storage"
+	syncstore "github.com/sovexis/node/internal/sync"
 	"github.com/sovexis/node/internal/trust"
 	"github.com/sovexis/node/internal/tss"
 )
 
+// Dependencies 注入到 Server 的基础设施依赖
 type Dependencies struct {
-	NoiseManager *noise.SessionManager
-	Storage      *storage.PebbleProvider
-	Signer       *tss.Signer
-	Scorer       *trust.Scorer
-	Discovery    *discovery.MdnsService
-	DataDir      string
+	NoiseManager      *noise.SessionManager
+	Storage           *storage.PebbleProvider
+	Signer            *tss.Signer
+	Scorer            *trust.Scorer
+	Discovery         *discovery.MdnsService
+	SecureLogger      *seclog.SecureLogger
+	Ledger            *payment.Ledger
+	BindingManager    *node.BindingManager
+	TrustSyncMgr      *p2p.TrustSyncManager
+	CredentialManager *creds.CredentialManager // SYNC-001
+	Contracts         *storage.ContractManager
+	ProofMgr          *storage.ProofManager
+	StewardMgr        *steward.Manager
+	StewardshipSt     *steward.StewardshipStore
+	ModelMgr          *steward.ModelManager
+	DirectivesChk     *steward.DirectivesChecker
+	MemoryStore       *steward.MemoryStore
+	StakingMgr        *node.StakingManager
+	SyncStore         *syncstore.Store
+	SpaceClaimed      int64
+	BidEngine         *node.BidEngine         // Phase 2
+	RevenueLedger     *node.RevenueLedger     // Phase 2
+	BioRegistry       *trust.BioRegistry      // Phase 3
+	DataDir           string
 }
 
+// Server HTTP API 服务器
 type Server struct {
 	deps   *Dependencies
 	router *gin.Engine
 }
 
+// NewServer 创建服务器实例并注册所有路由
 func NewServer(port int, deps *Dependencies) *Server {
 	gin.SetMode(gin.ReleaseMode)
 	router := gin.New()
@@ -51,19 +75,41 @@ func NewServer(port int, deps *Dependencies) *Server {
 	return s
 }
 
+// Router 返回 gin 路由引擎
 func (s *Server) Router() *gin.Engine {
 	return s.router
 }
 
+// registerRoutes 注册所有 HTTP 路由
 func (s *Server) registerRoutes() {
+	// 公开端点
 	s.router.GET("/healthz", s.handleLiveness)
 	s.router.GET("/readyz", s.handleReadiness)
 	s.router.GET("/metrics", gin.WrapH(promhttp.Handler()))
 
+	// Noise 握手（公开 + 限流）
 	noiseGroup := s.router.Group("/noise")
 	noiseGroup.Use(rateLimiter(5, time.Minute))
 	noiseGroup.POST("/handshake", s.handleNoiseHandshake)
 
+	// P2P 握手（公开 + 限流）
+	p2pGroup := s.router.Group("/p2p")
+	p2pGroup.Use(rateLimiter(5, time.Minute))
+	p2pGroup.POST("/handshake", s.handleP2PHandshake)
+	p2pGroup.POST("/message", s.handleP2PMessage)
+	p2pGroup.GET("/status", s.handleP2PStatus)
+
+	// P2P 同步（P0-4: Noise 认证 + 限流）
+	p2pSyncGroup := s.router.Group("/p2p")
+	p2pSyncGroup.Use(rateLimiter(5, time.Minute))
+	p2pSyncGroup.Use(noiseAuth(s.deps.NoiseManager))
+	p2pSyncGroup.POST("/sync/trust", s.handleP2PSyncTrust)
+	p2pSyncGroup.POST("/broadcast/malicious", s.handleP2PBroadcastMalicious)
+	p2pSyncGroup.GET("/peers", s.handleP2PPeers)
+	p2pSyncGroup.POST("/peers/register", s.handleP2PPeersRegister)
+	p2pSyncGroup.POST("/peers/remove", s.handleP2PPeersRemove)
+
+	// 存储（Noise 认证 + 限流）
 	storageGroup := s.router.Group("/storage")
 	storageGroup.Use(rateLimiter(10, time.Second))
 	storageGroup.Use(noiseAuth(s.deps.NoiseManager))
@@ -72,277 +118,147 @@ func (s *Server) registerRoutes() {
 	storageGroup.DELETE("/delete/:shardID", s.handleStorageDelete)
 	storageGroup.POST("/proof", s.handleStorageProof)
 
+	// 存储市场（P2.1）
+	storageGroup.GET("/contracts", s.handleStorageContracts)
+	storageGroup.POST("/contracts/create", s.handleStorageContractsCreate)
+	storageGroup.POST("/contracts/:id/accept", s.handleStorageContractAccept)
+	storageGroup.GET("/contracts/:id/status", s.handleStorageContractStatus)
+	storageGroup.POST("/contracts/:id/dispute", s.handleStorageContractDispute)
+	storageGroup.POST("/contracts/:id/cancel", s.handleStorageContractCancel)
+	storageGroup.POST("/proof/submit", s.handleStorageProofSubmit)
+	storageGroup.POST("/proof/verify", s.handleStorageProofVerify)
+	storageGroup.POST("/challenge", s.handleStorageChallenge)
+	storageGroup.GET("/market/stats", s.handleStorageMarketStats)
+
+	// TSS（Noise 认证 + 限流）
 	tssGroup := s.router.Group("/tss")
 	tssGroup.Use(rateLimiter(10, time.Second))
 	tssGroup.Use(noiseAuth(s.deps.NoiseManager))
 	tssGroup.POST("/keygen", s.handleTSSKeygen)
 	tssGroup.POST("/sign", s.handleTSSSign)
 
+	// 信任评分（P3 SO-03b: Noise 认证 + 限流）
 	trustGroup := s.router.Group("/trust")
+	trustGroup.Use(rateLimiter(10, time.Second))
+	trustGroup.Use(noiseAuth(s.deps.NoiseManager))
 	trustGroup.GET("/score/:nodeID", s.handleTrustScore)
+	trustGroup.GET("/profile/:nodeDid", s.handleTrustProfile)
+	trustGroup.GET("/leaderboard", s.handleTrustLeaderboard)
+	trustGroup.POST("/report", s.handleTrustReport)
+	trustGroup.POST("/mark-malicious", s.handleTrustMarkMalicious)
 
-	discoveryGroup := s.router.Group("/discovery")
-	discoveryGroup.GET("/nodes", s.handleDiscoveryNodes)
+	// 支付（Noise 认证）
+	paymentGroup := s.router.Group("/payment")
+	paymentGroup.Use(noiseAuth(s.deps.NoiseManager))
+	paymentGroup.POST("/submit", s.handlePaymentSubmit)
+	paymentGroup.GET("/status/:txId", s.handlePaymentStatus)
+	paymentGroup.GET("/pending", s.handlePaymentPending)
+	paymentGroup.POST("/cancel/:txId", s.handlePaymentCancel)
+	paymentGroup.GET("/history/:did", s.handlePaymentHistory)
+	paymentGroup.GET("/balance/:did", s.handlePaymentBalance)
+
+	// 节点绑定
+	bindingGroup := s.router.Group("/binding")
+	bindingGroup.POST("/verify", s.handleBindingVerify)
+	bindingGroup.GET("/status", s.handleBindingStatus)
+	bindingGroup.POST("/reset", s.handleBindingReset)
+	bindingGroup.GET("/public-key", s.handleBindingPublicKey)
+
+	// 节点信息（公开 + 限流）
+	nodeGroup := s.router.Group("/api/v1/node")
+	nodeGroup.Use(rateLimiter(30, time.Minute))
+	nodeGroup.GET("/capabilities", s.handleNodeCapabilities)
+	nodeGroup.GET("/info", s.handleNodeInfo)
+	nodeGroup.GET("/name", s.handleNodeNameGet)
+	nodeGroup.POST("/name", s.handleNodeNameSet)
+
+	// WebSocket 实时通知
+	s.router.GET("/ws", s.handleWS)
+
+	// 管家AI（Noise 认证）
+	stewardGroup := s.router.Group("/steward")
+	stewardGroup.Use(noiseAuth(s.deps.NoiseManager))
+	stewardGroup.POST("/migrate/outbound", s.handleStewardMigrateOutbound)
+	stewardGroup.POST("/migrate/inbound", s.handleStewardMigrateInbound)
+	stewardGroup.POST("/migrate/finalize", s.handleStewardMigrateFinalize)
+	stewardGroup.GET("/migrate/status", s.handleStewardMigrationStatus)
+	stewardGroup.POST("/recover/file", s.handleStewardRecoverFile)
+	stewardGroup.POST("/recover/fresh", s.handleStewardFreshStart)
+	stewardGroup.GET("/verification", s.handleStewardVerification)
+	stewardGroup.POST("/verification/end", s.handleStewardEndVerification)
+	stewardGroup.POST("/verification/extend", s.handleStewardExtendVerification)
+	stewardGroup.GET("/persona", s.handleStewardPersona)
+	stewardGroup.GET("/status", s.handleStewardStatus)
+	stewardGroup.GET("/stewardship", s.handleStewardStewardshipGET)
+	stewardGroup.POST("/stewardship", s.handleStewardStewardshipPOST)
+	stewardGroup.GET("/model/info", s.handleStewardModelInfo)
+	stewardGroup.POST("/model/load", s.handleStewardModelLoad)
+	stewardGroup.POST("/model/unload", s.handleStewardModelUnload)
+	stewardGroup.POST("/activate", s.handleStewardActivate)
+	stewardGroup.POST("/deactivate", s.handleStewardDeactivate)
+	stewardGroup.GET("/directives", s.handleStewardDirectives)
+	stewardGroup.POST("/chat", s.handleStewardChat) // AN-07a: Android chat endpoint
+
+	// 记忆管理路由
+	s.RegisterMemoryRoutes(stewardGroup)
+
+	// 仲裁（P3 SO-03b: Noise 认证）
+	arbGroup := s.router.Group("/arbitration")
+	arbGroup.Use(rateLimiter(10, time.Second))
+	arbGroup.Use(noiseAuth(s.deps.NoiseManager))
+	arbGroup.GET("/status", s.handleArbitrationStatus)
+	arbGroup.POST("/dispute", s.handleArbitrationDispute)
+	arbGroup.GET("/ruling/:caseId", s.handleArbitrationRuling)
+
+	// 可验证凭证 (AN-06: Noise 认证)
+	credGroup := s.router.Group("/credentials")
+	credGroup.Use(rateLimiter(10, time.Second))
+	credGroup.Use(noiseAuth(s.deps.NoiseManager))
+	credGroup.POST("/issue", s.handleCredentialIssue)
+	credGroup.POST("/present", s.handleCredentialPresent)
+	credGroup.POST("/verify", s.handleCredentialVerify)
+	credGroup.GET("/list/:did", s.handleCredentialList)
+
+	// 同步（保险箱 + 凭证同步 — Phase 1 创始版）
+	// /sync/* 仅接受已绑定 (BOUND) 节点的请求。Noise 认证 + 绑定状态检查。
+	syncGroup := s.router.Group("/sync")
+	syncGroup.Use(rateLimiter(20, time.Second))
+	syncGroup.Use(s.syncTokenAuth())
+	syncGroup.Use(s.bindingCheckMiddleware())
+	syncGroup.POST("/vault/receive", s.handleSyncReceiveVault)
+	syncGroup.GET("/vault/list", s.handleSyncListVault)
+	syncGroup.GET("/vault/:id", s.handleSyncGetVault)
+	syncGroup.DELETE("/vault/:id", s.handleSyncDeleteVault)
+	syncGroup.POST("/credentials/receive", s.handleSyncReceiveCredential)
+	syncGroup.GET("/credentials/list", s.handleSyncListCredentials)
+	syncGroup.GET("/status", s.handleSyncStatus)
+	syncGroup.GET("/manifest/:type", s.handleSyncManifest)
+
+	storageAdminGroup := s.router.Group("/storage/admin")
+	storageAdminGroup.Use(noiseAuth(s.deps.NoiseManager))
+	storageAdminGroup.GET("/space", s.handleStorageAdminSpace)
+	storageAdminGroup.POST("/validate", s.handleStorageAdminValidate)
+	storageAdminGroup.POST("/claim", s.handleStorageAdminClaim)
+
+	// 质押
+	stakingGroup := s.router.Group("/staking")
+	stakingGroup.Use(noiseAuth(s.deps.NoiseManager))
+	stakingGroup.GET("/info/:did", s.handleStakingInfo)
+	stakingGroup.POST("/lock", s.handleStakingLock)
+	stakingGroup.POST("/release", s.handleStakingRelease)
+	stakingGroup.POST("/slash", s.handleStakingSlash)
+
+	// 发现（公开）
+	s.router.GET("/discovery/nodes", s.handleDiscoveryNodes)
+
+	// 安全日志（Noise 认证）
+	logGroup := s.router.Group("/log")
+	logGroup.Use(noiseAuth(s.deps.NoiseManager))
+	logGroup.POST("/query", s.handleLogQuery)
+	logGroup.POST("/export", s.handleLogExport)
 }
 
-func (s *Server) handleLiveness(c *gin.Context) {
-	pubKey := base64.StdEncoding.EncodeToString(s.deps.NoiseManager.GetStaticPublicKey())
-	nodeDid := "node:" + hexSha256(pubKey)[:16]
-	c.JSON(http.StatusOK, gin.H{
-		"status":    "alive",
-		"version":   "0.1.0",
-		"timestamp": time.Now().Unix(),
-		"publicKey": pubKey,
-		"did":       nodeDid,
-	})
-}
-
-func (s *Server) handleReadiness(c *gin.Context) {
-	if s.deps.Storage == nil {
-		c.JSON(http.StatusServiceUnavailable, gin.H{"status": "not_ready", "reason": "storage not initialized"})
-		return
-	}
-	if s.deps.NoiseManager == nil {
-		c.JSON(http.StatusServiceUnavailable, gin.H{"status": "not_ready", "reason": "noise not initialized"})
-		return
-	}
-	c.JSON(http.StatusOK, gin.H{
-		"status":    "ready",
-		"version":   "0.1.0",
-		"timestamp": time.Now().Unix(),
-	})
-}
-
-type HandshakeRequest struct {
-	PeerPublicKey string `json:"peerPublicKey"`
-}
-
-type HandshakeResponse struct {
-	SessionID        string `json:"sessionID"`
-	ResponderPubKey  string `json:"responderPubKey"`
-}
-
-func (s *Server) handleNoiseHandshake(c *gin.Context) {
-	var req HandshakeRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request"})
-		return
-	}
-
-	pubKey, err := base64.StdEncoding.DecodeString(req.PeerPublicKey)
-	if err != nil || len(pubKey) != 32 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid public key"})
-		return
-	}
-
-	session, err := s.deps.NoiseManager.AcceptHandshake(pubKey)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("handshake failed: %v", err)})
-		return
-	}
-
-	c.JSON(http.StatusOK, HandshakeResponse{
-		SessionID:       session.SessionID,
-		ResponderPubKey: base64.StdEncoding.EncodeToString(s.deps.NoiseManager.GetStaticPublicKey()),
-	})
-}
-
-type StoreRequest struct {
-	ShardID string `json:"shardID"`
-	Data    string `json:"data"`
-}
-
-type StoreResponse struct {
-	Receipt *storage.StoreReceipt `json:"receipt"`
-}
-
-func (s *Server) handleStorageStore(c *gin.Context) {
-	var req StoreRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request"})
-		return
-	}
-
-	if len(req.ShardID) == 0 || strings.Contains(req.ShardID, "\x00") {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid shardID"})
-		return
-	}
-
-	data, err := base64.StdEncoding.DecodeString(req.Data)
-	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid data encoding"})
-		return
-	}
-
-	receipt, err := s.deps.Storage.Store(req.ShardID, data)
-	if err != nil {
-		if errors.Is(err, storage.ErrShardTooLarge) {
-			c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": "data too large (max 10MB)"})
-			return
-		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("store failed: %v", err)})
-		return
-	}
-
-	c.JSON(http.StatusOK, StoreResponse{Receipt: receipt})
-}
-
-type RetrieveResponse struct {
-	ShardID string `json:"shardID"`
-	Data    string `json:"data"`
-}
-
-func (s *Server) handleStorageRetrieve(c *gin.Context) {
-	shardID := c.Param("shardID")
-
-	if strings.Contains(shardID, "\x00") {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid shardID"})
-		return
-	}
-
-	data, err := s.deps.Storage.Retrieve(shardID)
-	if err != nil {
-		if errors.Is(err, storage.ErrShardNotFound) {
-			c.JSON(http.StatusNotFound, gin.H{"error": "shard not found"})
-			return
-		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("retrieve failed: %v", err)})
-		return
-	}
-
-	c.JSON(http.StatusOK, RetrieveResponse{
-		ShardID: shardID,
-		Data:    base64.StdEncoding.EncodeToString(data),
-	})
-}
-
-func (s *Server) handleStorageDelete(c *gin.Context) {
-	shardID := c.Param("shardID")
-
-	if strings.Contains(shardID, "\x00") {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid shardID"})
-		return
-	}
-
-	if err := s.deps.Storage.Delete(shardID); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("delete failed: %v", err)})
-		return
-	}
-
-	c.JSON(http.StatusOK, gin.H{"status": "deleted", "shardID": shardID})
-}
-
-type ProofRequest struct {
-	ShardID   string `json:"shardID"`
-	Challenge string `json:"challenge"`
-}
-
-type ProofResponse struct {
-	Proof *storage.PoStProof `json:"proof"`
-}
-
-func (s *Server) handleStorageProof(c *gin.Context) {
-	var req ProofRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request"})
-		return
-	}
-
-	challenge, err := base64.StdEncoding.DecodeString(req.Challenge)
-	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid challenge encoding"})
-		return
-	}
-
-	proof, err := s.deps.Storage.GeneratePoSt(req.ShardID, challenge)
-	if err != nil {
-		if errors.Is(err, storage.ErrShardNotFound) {
-			c.JSON(http.StatusNotFound, gin.H{"error": "shard not found"})
-			return
-		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("generate proof failed: %v", err)})
-		return
-	}
-
-	c.JSON(http.StatusOK, ProofResponse{Proof: proof})
-}
-
-type KeygenRequest struct {
-	SessionID string `json:"sessionID"`
-	PartyCount int   `json:"partyCount"`
-}
-
-type KeygenResponse struct {
-	Status  string `json:"status"`
-	Message string `json:"message,omitempty"`
-}
-
-func (s *Server) handleTSSKeygen(c *gin.Context) {
-	var req KeygenRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request"})
-		return
-	}
-
-	msg, err := s.deps.Signer.InitiateKeygen(req.SessionID, req.PartyCount)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("keygen failed: %v", err)})
-		return
-	}
-
-	c.JSON(http.StatusOK, KeygenResponse{Status: "initiated", Message: msg})
-}
-
-type SignRequest struct {
-	SessionID string `json:"sessionID"`
-	Message   string `json:"message"`
-}
-
-type SignResponse struct {
-	Status    string `json:"status"`
-	Signature string `json:"signature,omitempty"`
-}
-
-func (s *Server) handleTSSSign(c *gin.Context) {
-	var req SignRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request"})
-		return
-	}
-
-	msg, err := base64.StdEncoding.DecodeString(req.Message)
-	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid message encoding"})
-		return
-	}
-
-	sig, err := s.deps.Signer.Sign(req.SessionID, msg)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("sign failed: %v", err)})
-		return
-	}
-
-	c.JSON(http.StatusOK, SignResponse{
-		Status:    "completed",
-		Signature: base64.StdEncoding.EncodeToString(sig),
-	})
-}
-
-type ScoreResponse struct {
-	NodeID string `json:"nodeID"`
-	Score  int    `json:"score"`
-	Level  string `json:"level"`
-}
-
-func (s *Server) handleTrustScore(c *gin.Context) {
-	nodeID := c.Param("nodeID")
-	score, level := s.deps.Scorer.GetScore(nodeID)
-	c.JSON(http.StatusOK, ScoreResponse{
-		NodeID: nodeID,
-		Score:  score,
-		Level:  level,
-	})
-}
+// ── 中间件 ──
 
 func requestLogger() gin.HandlerFunc {
 	return func(c *gin.Context) {
@@ -428,54 +344,14 @@ func noiseAuth(mgr *noise.SessionManager) gin.HandlerFunc {
 	}
 }
 
-// handleDiscoveryNodes 返回发现的局域网节点列表
-func (s *Server) handleDiscoveryNodes(c *gin.Context) {
-	if s.deps.Discovery == nil {
-		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "discovery not initialized"})
-		return
-	}
-
-	peers := s.deps.Discovery.GetPeers()
-
-	// 转换为 API 响应格式
-	type PeerResponse struct {
-		Hostname string `json:"hostname"`
-		IP       string `json:"ip"`
-		Port     int    `json:"port"`
-		DID      string `json:"did"`
-		Version  string `json:"version"`
-		SeenAt   int64  `json:"seenAt"`
-	}
-
-	response := make([]PeerResponse, 0, len(peers))
-	for _, peer := range peers {
-		response = append(response, PeerResponse{
-			Hostname: peer.Hostname,
-			IP:       peer.IP.String(),
-			Port:     peer.Port,
-			DID:      peer.DID,
-			Version:  peer.Version,
-			SeenAt:   peer.SeenAt.Unix(),
-		})
-	}
-
-	c.JSON(http.StatusOK, gin.H{
-		"nodes": response,
-		"count": len(response),
-	})
-}
-
-func decodeBase64(s string) ([]byte, error) {
-	return base64.StdEncoding.DecodeString(s)
-}
+// ── 工具函数 ──
 
 func encodeBase64(data []byte) string {
 	return base64.StdEncoding.EncodeToString(data)
 }
 
-func hexSha256(s string) string {
-	h := sha256.Sum256([]byte(s))
-	return hex.EncodeToString(h[:])
+func decodeBase64(s string) ([]byte, error) {
+	return base64.StdEncoding.DecodeString(s)
 }
 
 var _ = context.Background // avoid unused import warning
