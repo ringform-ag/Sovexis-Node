@@ -163,6 +163,7 @@ func (s *Server) registerRoutes() {
 	bindingGroup.GET("/status", s.handleBindingStatus)
 	bindingGroup.POST("/reset", s.handleBindingReset)
 	bindingGroup.GET("/public-key", s.handleBindingPublicKey)
+	bindingGroup.POST("/migrate", s.handleBindingMigrate)
 
 	// 节点信息（公开 + 限流）
 	nodeGroup := s.router.Group("/api/v1/node")
@@ -171,6 +172,11 @@ func (s *Server) registerRoutes() {
 	nodeGroup.GET("/info", s.handleNodeInfo)
 	nodeGroup.GET("/name", s.handleNodeNameGet)
 	nodeGroup.POST("/name", s.handleNodeNameSet)
+
+	// 公开管家AI对话端点 (rate-limited for Android clients)
+	stewardPublicGroup := s.router.Group("/api/v1/steward")
+	stewardPublicGroup.Use(rateLimiter(30, time.Minute))
+	stewardPublicGroup.POST("/chat", s.handleStewardChat)
 
 	// WebSocket 实时通知
 	s.router.GET("/ws", s.handleWS)

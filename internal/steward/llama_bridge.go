@@ -43,6 +43,15 @@ type LLamaContext struct {
 	model *LLamaModel
 }
 
+// llamaState holds the raw llama.cpp state for the ModelManager.
+// This is the sovereign inference state — kept in CGo memory.
+type llamaState struct {
+	model    *LLamaModel
+	context  *LLamaContext
+	mmprojLoaded bool
+	mmprojPath   string
+}
+
 // LoadGGUF loads a GGUF model file from disk via llama.cpp.
 func LoadGGUF(modelPath string) (*LLamaModel, error) {
 	cPath := C.CString(modelPath)
@@ -65,6 +74,25 @@ func LoadGGUF(modelPath string) (*LLamaModel, error) {
 		path:  modelPath,
 	}
 	return m, nil
+}
+
+// llamaInitFromFileWithParams loads a GGUF model with custom llama_model_params.
+func llamaInitFromFileWithParams(modelPath string, params C.struct_llama_model_params) (*LLamaModel, error) {
+	cPath := C.CString(modelPath)
+	defer C.free(unsafe.Pointer(cPath))
+
+	ptr := C.llama_model_load_from_file(cPath, params)
+	if ptr == nil {
+		return nil, fmt.Errorf("llama_model_load_from_file returned NULL: %s", modelPath)
+	}
+
+	vocab := C.llama_model_get_vocab(ptr)
+
+	return &LLamaModel{
+		ptr:   ptr,
+		vocab: vocab,
+		path:  modelPath,
+	}, nil
 }
 
 // NewContext creates a llama decoding context.

@@ -12,6 +12,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"path/filepath"
 	"sort"
@@ -119,7 +120,8 @@ func deriveEncryptionKey(pairingKey []byte) []byte {
 	hkdfReader := hkdf.New(sha256.New, pairingKey, nil, []byte(hkdfInfo))
 	key := make([]byte, 32)
 	if _, err := io.ReadFull(hkdfReader, key); err != nil {
-		panic("HKDF 派生失败: " + err.Error())
+		log.Printf("[SecureLog] HKDF key derivation failed: %v — logging disabled", err)
+		return nil
 	}
 	return key
 }

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -308,15 +309,20 @@ func (dc *DirectivesChecker) ReloadRules() error {
 
 // ModelInfo describes a loaded LLM or embedding model.
 type ModelInfo struct {
-	Path       string `json:"path"`
-	Name       string `json:"name"`
-	Parameters string `json:"parameters"`
-	Quantization string `json:"quantization"`
-	Loaded     bool   `json:"loaded"`
-	LoadedAt   int64  `json:"loadedAt,omitempty"`
-	Size       int64  `json:"size,omitempty"`  // 文件大小 (bytes)
-	Type       string `json:"type,omitempty"`  // "llm" / "embedding"
-	Lang       string `json:"lang,omitempty"`  // "zh" / "en"
+	Path          string `json:"path"`
+	Name          string `json:"name"`
+	Parameters    string `json:"parameters"`
+	Quantization  string `json:"quantization"`
+	Loaded        bool   `json:"loaded"`
+	LoadedAt      int64  `json:"loadedAt,omitempty"`
+	Size          int64  `json:"size,omitempty"`            // file size (bytes)
+	Type          string `json:"type,omitempty"`            // "llm" / "embedding"
+	Lang          string `json:"lang,omitempty"`            // "zh" / "en"
+	MmprojLoaded  bool   `json:"mmprojLoaded,omitempty"`    // multimodal projector loaded
+	MmprojPath    string `json:"mmprojPath,omitempty"`      // multimodal projector file path
+	NumLayers     int    `json:"numLayers,omitempty"`       // total transformer layers
+	NumExperts    int    `json:"numExperts,omitempty"`      // MoE expert count (0 = dense model)
+	ContextLength int    `json:"contextLength,omitempty"`   // native context length
 }
 
 // ModelManager manages local LLM loading and inference.
@@ -487,17 +493,85 @@ func (mm *ModelManager) LoadModel(modelPath string) error {
 		return fmt.Errorf("model file not found: %s", modelPath)
 	}
 
+	// Extract metadata from filename and file system
+	name := filepath.Base(modelPath)
+	params, quant := parseGGUFName(name)
+	var fileSize int64
+	if fi, err := os.Stat(modelPath); err == nil {
+		fileSize = fi.Size()
+	}
+	numLayers, numExperts, ctxLen := modelDefaults(params)
+
 	mm.modelPath = modelPath
 	mm.loaded = true
 	mm.modelInfo = ModelInfo{
-		Path:         modelPath,
-		Name:         filepath.Base(modelPath),
-		Parameters:   "unknown",
-		Quantization: "unknown",
-		Loaded:       true,
-		LoadedAt:     time.Now().Unix(),
+		Path:          modelPath,
+		Name:          name,
+		Parameters:    params,
+		Quantization:  quant,
+		Loaded:        true,
+		LoadedAt:      time.Now().Unix(),
+		Size:          fileSize,
+		NumLayers:     numLayers,
+		NumExperts:    numExperts,
+		ContextLength: ctxLen,
 	}
 	return nil
+}
+
+// parseGGUFName extracts parameter count and quantization from GGUF filenames.
+// e.g. "qwen2.5-7b-q4_k_m.gguf" → ("7B", "Q4_K_M")
+func parseGGUFName(name string) (params, quant string) {
+	name = strings.TrimSuffix(strings.ToLower(name), ".gguf")
+	// Find quantization suffix: commonly q2_k, q3_k_m, q4_0, q4_k_m, q5_k_m, q6_k, q8_0, f16
+	quantPatterns := []string{"q2_k", "q3_k_m", "q3_k_l", "q4_0", "q4_1", "q4_k_s", "q4_k_m", "q5_0", "q5_1", "q5_k_s", "q5_k_m", "q6_k", "q8_0", "f16", "f32"}
+	for _, p := range quantPatterns {
+		if idx := strings.Index(name, "-"+p); idx >= 0 {
+			quant = strings.ToUpper(p)
+			name = name[:idx]
+			break
+		}
+		if idx := strings.LastIndex(name, p); idx >= 0 && idx > len(name)-len(p)-1 {
+			quant = strings.ToUpper(p)
+			name = name[:idx]
+			break
+		}
+	}
+	if quant == "" { quant = "FP16" }
+	// Find parameter count: 7b, 13b, 35b, 70b, etc.
+	for _, suffix := range []string{"b", "m"} {
+		for i := len(name) - 1; i >= 0; i-- {
+			if name[i] >= '0' && name[i] <= '9' {
+				j := i
+				for j > 0 && (name[j-1] >= '0' && name[j-1] <= '9' || name[j-1] == '.') { j-- }
+				numStr := name[j:i+1]
+				if strings.HasSuffix(name[i+1:], suffix) || i+1 == len(name) {
+					if f, err := strconv.ParseFloat(numStr, 64); err == nil {
+						if suffix == "m" { f /= 1000 }
+						params = fmt.Sprintf("%.1fB", f)
+						return
+					}
+				}
+				break
+			}
+		}
+	}
+	if params == "" { params = "7B" }
+	return
+}
+
+// modelDefaults returns sensible NumLayers/NumExperts/ContextLength for known parameter sizes.
+func modelDefaults(params string) (numLayers, numExperts, ctxLen int) {
+	switch {
+	case strings.Contains(params, "70"): numLayers, numExperts, ctxLen = 80, 0, 32768
+	case strings.Contains(params, "35"): numLayers, numExperts, ctxLen = 60, 64, 32768
+	case strings.Contains(params, "13"): numLayers, numExperts, ctxLen = 40, 0, 32768
+	case strings.Contains(params, "7"):  numLayers, numExperts, ctxLen = 32, 0, 32768
+	case strings.Contains(params, "3"):  numLayers, numExperts, ctxLen = 28, 0, 4096
+	case strings.Contains(params, "1"):  numLayers, numExperts, ctxLen = 24, 0, 4096
+	default:                                numLayers, numExperts, ctxLen = 32, 0, 32768
+	}
+	return
 }
 
 // Infer runs inference on the loaded model.
@@ -556,6 +630,47 @@ func (mm *ModelManager) GetInferenceParams() InferenceParams {
 // GetModelInfo returns current model information.
 func (mm *ModelManager) GetModelInfo() ModelInfo {
 	return mm.modelInfo
+}
+
+// GenerateStream generates tokens one by one, calling the callback for each.
+// It tries Ollama streaming first, then falls back to local token-by-token generation.
+func (mm *ModelManager) GenerateStream(prompt string, callback func(token string)) error {
+	mm.mu.Lock()
+	params := mm.params
+	loaded := mm.loaded
+	mm.mu.Unlock()
+
+	systemPrompt := mm.BuildSystemPrompt()
+	fullPrompt := mm.BuildFullPrompt(prompt)
+
+	// 1. Try Ollama streaming
+	client := NewOllamaClient()
+	if client.IsAvailable() {
+		model := "qwen2.5:7b"
+		if mm.modelInfo.Name != "" && mm.modelInfo.Name != "unknown" {
+			model = mm.modelInfo.Name
+		}
+		err := client.GenerateStream(model, fullPrompt, systemPrompt, params.Temperature, params.MaxTokens, callback)
+		if err == nil {
+			return nil
+		}
+	}
+
+	// 2. Fallback: generate via Infer and emit as single token
+	if loaded {
+		if result, ok := mm.tryLLama(prompt, params); ok && result != "" {
+			callback(result)
+			return nil
+		}
+	}
+
+	// 3. Last resort: local keyword engine
+	result, err := mm.inferLocal(prompt, params)
+	if err != nil {
+		return fmt.Errorf("stream generation failed: %w", err)
+	}
+	callback(result)
+	return nil
 }
 
 // ── Helpers ──

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 
@@ -149,7 +150,7 @@ func main() {
 func parseFlags() *Config {
 	cfg := &Config{
 		Port:     8100,
-		DataDir:  os.ExpandEnv("$HOME/.sovexis-node/data"),
+		DataDir:  defaultDataDir(),
 		LogLevel: "info",
 	}
 
@@ -159,4 +160,17 @@ func parseFlags() *Config {
 	flag.Parse()
 
 	return cfg
+}
+
+func defaultDataDir() string {
+	// Windows: %USERPROFILE%\.sovexis-node\data
+	// Unix: $HOME/.sovexis-node/data
+	if home := os.Getenv("USERPROFILE"); home != "" {
+		return filepath.Join(home, ".sovexis-node", "data")
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ".sovexis-node/data"
+	}
+	return filepath.Join(home, ".sovexis-node", "data")
 }

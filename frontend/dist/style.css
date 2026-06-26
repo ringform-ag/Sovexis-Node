@@ -64,6 +64,7 @@ body{display:flex;}
 .stack-page{position:absolute;inset:0;overflow:auto;overflow-x:hidden;background:var(--bg-panel);display:none;transform:translateY(16px);opacity:0;}
 .stack-page.active{display:flex;animation:stackIn .2s ease-out forwards;}
 @keyframes stackIn{from{transform:translateY(16px);opacity:0}to{transform:translateY(0);opacity:1}}
+@keyframes spin{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}
 .page-inner{width:100%;padding:24px;}
 
 /* ═══════════════ 会话页 · 两栏布局 ═══════════════ */

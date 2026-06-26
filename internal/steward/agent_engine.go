@@ -102,6 +102,18 @@ type AgentEngine struct {
 	modelMgr      *ModelManager
 	toolRegistry  *ToolRegistry
 	pushProgress  func(taskID, desc string, currentStep, totalSteps int, stepDesc, status string)
+
+	// Constitution engine: gate every step through CONST-001..CONST-013
+	constitution *ConstitutionEngine
+
+	// MCP client pool: STDIO tool servers
+	mcpClients map[string]*MCPClient
+
+	// Local tool executor: function reference for in-process tool dispatch
+	localExecutor func(toolName string, params map[string]interface{}) (string, error)
+
+	// Constitution blocked callback: invoked when a rule blocks an action
+	onBlocked func(ruleID, reason, toolName string)
 }
 
 // NewAgentEngine creates an agent engine.
@@ -111,6 +123,8 @@ func NewAgentEngine(mm *ModelManager, tr *ToolRegistry) *AgentEngine {
 		config:       DefaultAgentConfig(),
 		modelMgr:     mm,
 		toolRegistry: tr,
+		constitution: NewConstitution(),
+		mcpClients:   make(map[string]*MCPClient),
 	}
 }
 
@@ -133,6 +147,41 @@ func (ae *AgentEngine) GetConfig() AgentConfig {
 	ae.mu.RLock()
 	defer ae.mu.RUnlock()
 	return ae.config
+}
+
+// Constitution returns the constitution engine.
+func (ae *AgentEngine) Constitution() *ConstitutionEngine {
+	ae.mu.RLock()
+	defer ae.mu.RUnlock()
+	return ae.constitution
+}
+
+// SetConstitutionBlockedCallback sets the callback invoked when a rule blocks an action.
+func (ae *AgentEngine) SetConstitutionBlockedCallback(fn func(ruleID, reason, toolName string)) {
+	ae.mu.Lock()
+	defer ae.mu.Unlock()
+	ae.onBlocked = fn
+}
+
+// SetLocalToolExecutor sets the in-process tool execution function.
+func (ae *AgentEngine) SetLocalToolExecutor(fn func(toolName string, params map[string]interface{}) (string, error)) {
+	ae.mu.Lock()
+	defer ae.mu.Unlock()
+	ae.localExecutor = fn
+}
+
+// AddMCPClient registers an MCP STDIO client.
+func (ae *AgentEngine) AddMCPClient(client *MCPClient) {
+	ae.mu.Lock()
+	defer ae.mu.Unlock()
+	ae.mcpClients[client.Name()] = client
+}
+
+// GetMCPClient retrieves a registered MCP client by name.
+func (ae *AgentEngine) GetMCPClient(name string) *MCPClient {
+	ae.mu.RLock()
+	defer ae.mu.RUnlock()
+	return ae.mcpClients[name]
 }
 
 // GetActivePlan returns the currently executing task plan, or nil.
@@ -346,6 +395,29 @@ func (ae *AgentEngine) executePlan(plan *TaskPlan) string {
 			}
 		}
 
+		// Constitution check: gate through CONST rules before executing
+		ae.mu.RLock()
+		constitution := ae.constitution
+		onBlocked := ae.onBlocked
+		ae.mu.RUnlock()
+		if constitution != nil {
+			category := mapToolToCategory(step.ToolName)
+			result := constitution.Check(category, step.Description)
+			if !result.Allowed {
+				step.Status = StepFailed
+				step.Error = result.Reason
+				if onBlocked != nil {
+					onBlocked(result.RuleID, result.Reason, step.ToolName)
+				}
+				summaryLines = append(summaryLines, fmt.Sprintf("BLOCKED [%d/%d] %s — %s (%s)", step.StepNumber, totalSteps, step.Description, result.Reason, result.RuleID))
+				plan.Status = TaskFailed
+				return strings.Join(summaryLines, "\n")
+			}
+			if result.Layer == "soft" {
+				summaryLines = append(summaryLines, fmt.Sprintf("SOFT-WARN [%d/%d] %s — %s (%s)", step.StepNumber, totalSteps, step.Description, result.Reason, result.RuleID))
+			}
+		}
+
 		if needConfirm && !cfg.AutoExecute {
 			plan.Status = TaskWaitingConfirm
 			step.Status = StepPending
@@ -413,18 +485,70 @@ func (ae *AgentEngine) executePlan(plan *TaskPlan) string {
 func (ae *AgentEngine) executeStep(step *TaskStep) (string, error) {
 	tool := ae.toolRegistry.Get(step.ToolName)
 	if tool == nil {
-		return "", fmt.Errorf("工具 %s 未注册或未启用", step.ToolName)
+		return "", fmt.Errorf("工具 %s 未注册", step.ToolName)
 	}
-	if !tool.Enabled {
-		return "", fmt.Errorf("工具 %s 已被禁用", step.ToolName)
+	// "安装即启用，卸载即移除" — 无禁用状态
+
+	// 1. Try local executor first (in-process dispatch)
+	ae.mu.RLock()
+	localExec := ae.localExecutor
+	ae.mu.RUnlock()
+	if localExec != nil {
+		if result, err := localExec(step.ToolName, step.ToolParams); err == nil {
+			return result, nil
+		}
 	}
 
-	// 调用真实工具实现：基于工具注册的 APIEndpoint/APIMethod
+	// 2. Try MCP client dispatch
+	ae.mu.RLock()
+	mcpClients := ae.mcpClients
+	ae.mu.RUnlock()
+	for _, mcp := range mcpClients {
+		if !mcp.IsRunning() {
+			continue
+		}
+		tools, err := mcp.ListTools()
+		if err != nil {
+			continue
+		}
+		for _, mt := range tools {
+			if mt.Name == step.ToolName {
+				raw, err := mcp.CallTool(step.ToolName, step.ToolParams)
+				if err != nil {
+					return "", fmt.Errorf("MCP tool %s error: %w", step.ToolName, err)
+				}
+				return string(raw), nil
+			}
+		}
+	}
+
+	// 3. Fallback: HTTP endpoint
 	if tool.APIEndpoint != "" {
 		return ae.executeToolHTTP(tool, step.ToolParams)
 	}
+
 	// 无 API 端点的工具返回有意义占位
 	return fmt.Sprintf("[%s] 工具已就绪，等待外部服务配置: %s", tool.DisplayName, tool.Name), nil
+}
+
+// mapToolToCategory maps a tool name to a constitution category.
+func mapToolToCategory(toolName string) string {
+	switch {
+	case containsAny(toolName, "payment", "ledger", "balance"):
+		return "payment"
+	case containsAny(toolName, "contract", "staking"):
+		return "contract"
+	case containsAny(toolName, "binding", "bind"):
+		return "binding"
+	case containsAny(toolName, "config", "setting", "personality"):
+		return "autonomy"
+	case containsAny(toolName, "memory", "history", "data"):
+		return "privacy"
+	case containsAny(toolName, "p2p", "peer", "network"):
+		return "security"
+	default:
+		return "autonomy"
+	}
 }
 
 // executeToolHTTP 通过 HTTP 调用工具注册的 API 端点。

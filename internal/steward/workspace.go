@@ -27,6 +27,9 @@ type WorkspaceManager struct {
 	mu          sync.RWMutex
 	workspaceDir string
 	outputDir   string
+
+	// ACL: maps file ID -> allowed accessor DIDs
+	acl map[string][]string
 }
 
 // NewWorkspaceManager creates a workspace manager.
@@ -35,7 +38,11 @@ func NewWorkspaceManager(baseDir string) (*WorkspaceManager, error) {
 	out := filepath.Join(baseDir, "output")
 	if err := os.MkdirAll(ws, 0700); err != nil { return nil, fmt.Errorf("create workspace: %w", err) }
 	if err := os.MkdirAll(out, 0700); err != nil { return nil, fmt.Errorf("create output: %w", err) }
-	return &WorkspaceManager{workspaceDir: ws, outputDir: out}, nil
+	return &WorkspaceManager{
+		workspaceDir: ws,
+		outputDir:    out,
+		acl:          make(map[string][]string),
+	}, nil
 }
 
 // ListFiles returns files in the given category.
@@ -119,6 +126,35 @@ func (wm *WorkspaceManager) fileInfo(category string, info os.FileInfo) *WsFile 
 		CreatedAt: info.ModTime().Unix(),
 		UpdatedAt: info.ModTime().Unix(),
 	}
+}
+
+// ── ACL ──
+
+// SetACL sets the allowed DIDs for a file.
+func (wm *WorkspaceManager) SetACL(fileID string, allowedDIDs []string) {
+	wm.mu.Lock()
+	defer wm.mu.Unlock()
+	if allowedDIDs == nil {
+		delete(wm.acl, fileID)
+	} else {
+		wm.acl[fileID] = allowedDIDs
+	}
+}
+
+// IsAllowed checks if a DID is allowed to access a file.
+func (wm *WorkspaceManager) IsAllowed(fileID, did string) bool {
+	wm.mu.RLock()
+	defer wm.mu.RUnlock()
+	allowed, exists := wm.acl[fileID]
+	if !exists || len(allowed) == 0 {
+		return true // no ACL set → everyone allowed
+	}
+	for _, a := range allowed {
+		if a == did {
+			return true
+		}
+	}
+	return false
 }
 
 // ── JSON helpers ──

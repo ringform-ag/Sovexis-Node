@@ -581,3 +581,11 @@ func (ms *MemoryStore) ImportPackage(
 ) error {
 	return ImportPackage(ms.db, ms.store, ms.dataDir, filePath, masterPrivKey, expectedStewardDid)
 }
+
+// MemoryCount returns the total number of stored memories.
+func (ms *MemoryStore) MemoryCount() int {
+	ms.mu.RLock()
+	defer ms.mu.RUnlock()
+	frags := ms.store.List("", "", time.Time{}, 0)
+	return len(frags)
+}

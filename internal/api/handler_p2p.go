@@ -32,7 +32,8 @@ type p2pHandshakeResponse struct {
 	SessionID        string `json:"sessionID"`
 	PeerDid          string `json:"peerDid"`
 	EphemeralPubKey  string `json:"ephemeralPubKey"`
-	ActiveDID        string `json:"activeDid,omitempty"` // 本节点活跃身份
+	ActiveDID        string `json:"activeDid,omitempty"`        // 本节点活跃身份
+	CreditStatus     string `json:"creditStatus,omitempty"`     // credit status from scorer
 }
 
 // handleP2PHandshake POST /p2p/handshake
@@ -106,17 +107,35 @@ func (s *Server) handleP2PHandshake(c *gin.Context) {
 
 	// 本节点活跃身份（用于响应）
 	var responseActiveDID string
+	var responseCreditStatus string
 	if s.deps.CredentialManager != nil {
 		responseActiveDID = s.deps.CredentialManager.GetActiveIdentity()
 	}
+	// Extract credit status from scorer
+	if s.deps.Scorer != nil {
+		did := responseActiveDID
+		if did == "" {
+			did = "self"
+		}
+		if profile, err := s.deps.Scorer.GetCreditProfile(did); err == nil && profile != nil {
+			if profile.IsMalicious {
+				responseCreditStatus = "malicious"
+			} else if profile.Level > 0 {
+				responseCreditStatus = "active"
+			} else {
+				responseCreditStatus = "pending"
+			}
+		}
+	}
 
-	log.Printf("[P2P] 握手成功: peer=%s session=%s activeDID=%s", peerDid, sessionID, responseActiveDID)
+	log.Printf("[P2P] 握手成功: peer=%s session=%s activeDID=%s creditStatus=%s", peerDid, sessionID, responseActiveDID, responseCreditStatus)
 
 	c.JSON(http.StatusOK, p2pHandshakeResponse{
 		SessionID:       sessionID,
 		PeerDid:         peerDid,
 		EphemeralPubKey: base64.StdEncoding.EncodeToString(responderEphemeralPub[:]),
 		ActiveDID:       responseActiveDID,
+		CreditStatus:    responseCreditStatus,
 	})
 }
 

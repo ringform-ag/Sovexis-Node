@@ -4,20 +4,27 @@ import (
 	"context"
 	"crypto/ed25519"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"io"
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
+	goruntime "runtime"
+	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/skip2/go-qrcode"
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 
+	"github.com/google/uuid"
 	"github.com/sovexis/node/internal/api"
 	creds "github.com/sovexis/node/internal/butler/credential"
 	"github.com/sovexis/node/internal/discovery"
@@ -90,14 +97,26 @@ type Config struct {
 
 // ── Wails 生命周期 ──
 
+// userHomeDir returns the user's home directory with fallback.
+func userHomeDir() string {
+	if home := os.Getenv("HOME"); home != "" {
+		return home
+	}
+	if home := os.Getenv("USERPROFILE"); home != "" {
+		return home
+	}
+	return "."
+}
+
 func (a *App) Startup(ctx context.Context) {
 	a.ctx = ctx
+	home := userHomeDir()
 	a.cfg = &Config{
 		Port:         8100,
-		DataDir:      os.ExpandEnv("$HOME/.sovexis-node/data"),
-		ContractsDir: os.ExpandEnv("$HOME/.sovexis-node/contracts"),
-		StewardDir:   os.ExpandEnv("$HOME/.sovexis-node/steward"),
-		MyDataDir:    os.ExpandEnv("$HOME/.sovexis-node/my-data"),
+		DataDir:      filepath.Join(home, ".sovexis-node", "data"),
+		ContractsDir: filepath.Join(home, ".sovexis-node", "contracts"),
+		StewardDir:   filepath.Join(home, ".sovexis-node", "steward"),
+		MyDataDir:    filepath.Join(home, ".sovexis-node", "my-data"),
 		LogLevel:     "info",
 	}
 
@@ -309,7 +328,7 @@ func (a *App) initComponents() {
 		if err != nil {
 			log.Printf("[ConfigStore] init failed (non-fatal): %v", err)
 		} else { log.Println("[Steward] 配置文件加密存储已初始化") }
-		a.toolRegistry, err = steward.NewToolRegistry(a.cfg.StewardDir)
+		a.toolRegistry, err = steward.NewToolRegistryWithDB(a.cfg.StewardDir, a.stewardMgr.DB())
 		if err != nil { log.Printf("[ToolRegistry] init failed: %v", err) }
 		a.workspaceMgr, err = steward.NewWorkspaceManager(a.cfg.StewardDir)
 		if err != nil { log.Printf("[Workspace] init failed: %v", err) }
@@ -322,7 +341,89 @@ func (a *App) initComponents() {
 		if a.toolRegistry != nil {
 			ae := steward.NewAgentEngine(a.modelMgr, a.toolRegistry)
 			a.modelMgr.SetAgentEngine(ae)
+			// Wire constitution blocked callback for audit logging
+			ae.SetConstitutionBlockedCallback(func(ruleID, reason, toolName string) {
+				if a.secureLogger != nil {
+					a.secureLogger.Warn("constitution", fmt.Sprintf("rule %s blocked: %s", ruleID, reason))
+				}
+				log.Printf("[Constitution] BLOCKED by %s: %s", ruleID, reason)
+				// C-08 token chain: emit confirm dialog when CONST-009 blocks
+				if ruleID == "CONST-009" {
+					runtime.EventsEmit(a.ctx, "steward-confirm", map[string]interface{}{
+						"toolName": toolName,
+						"reason":   reason,
+						"action":   "c08_required",
+					})
+				}
+				// Push notification to connected devices
+				api.PushNotification("constitution_blocked", map[string]interface{}{
+					"ruleId":  ruleID,
+					"reason":  reason,
+					"toolName": toolName,
+				})
+			})
+			// Wire built-in tool executor (search_mcp_tools, install_mcp_skill, uninstall_mcp_skill)
+			ae.SetLocalToolExecutor(func(toolName string, params map[string]interface{}) (string, error) {
+				switch toolName {
+				case "search_mcp_tools":
+					query, _ := params["query"].(string)
+					var skills []*steward.SkillEntry
+					if query != "" {
+						skills = a.toolRegistry.SkillRegistry.Search(query)
+					} else {
+						skills = a.toolRegistry.SkillRegistry.ListAll()
+					}
+					var lines []string
+					for _, s := range skills {
+						status := "未安装"
+						if s.Status == steward.SkillInstalled {
+							status = "已安装"
+						}
+						lines = append(lines, fmt.Sprintf("- **%s** (%s) v%s | %s | ⭐%.1f",
+							s.DisplayName, s.Name, s.Version, status, s.Rating))
+					}
+					if len(lines) == 0 {
+						return "未找到匹配的 MCP 技能", nil
+					}
+					return strings.Join(lines, "\n"), nil
+				case "install_mcp_skill":
+					skillName, _ := params["skill_name"].(string)
+					if skillName == "" {
+						return "", fmt.Errorf("缺少 skill_name 参数")
+					}
+					if err := a.toolRegistry.SkillRegistry.Install(skillName); err != nil {
+						return "", err
+					}
+					// Start MCP client for the installed skill
+					se := a.toolRegistry.SkillRegistry.Get(skillName)
+					if se != nil && se.MCPCommand != "" {
+						mcp := steward.NewMCPClient(se.Name)
+						if err := mcp.Start(se.MCPCommand, se.MCPArgs...); err == nil {
+							a.modelMgr.GetAgentEngine().AddMCPClient(mcp)
+							log.Printf("[MCP] skill %s client started", skillName)
+						}
+					}
+					return fmt.Sprintf("技能 %s 已安装", skillName), nil
+				case "uninstall_mcp_skill":
+					skillName, _ := params["skill_name"].(string)
+					if skillName == "" {
+						return "", fmt.Errorf("缺少 skill_name 参数")
+					}
+					if err := a.toolRegistry.SkillRegistry.Uninstall(skillName); err != nil {
+						return "", err
+					}
+					return fmt.Sprintf("技能 %s 已卸载", skillName), nil
+				default:
+					return "", fmt.Errorf("unknown built-in tool: %s", toolName)
+				}
+			})
 			log.Println("[Steward] Agent 工作流引擎已初始化")
+			// C-08 token chain: inject one-time token checker into constitution
+			if a.credMgr != nil {
+				ae.Constitution().SetC08Checker(func(txID string) bool {
+					return a.credMgr.VerifyC08Token(txID) == nil
+				})
+			}
 		}
 		// ST-02a: load personality config into model manager
 		if a.configStore != nil {
@@ -726,6 +827,11 @@ func (a *App) GetDashboardData() map[string]interface{} {
 	status := a.GetNodeStatus()
 	result["status"] = status
 
+	// 节点 DID
+	if a.bindingManager != nil {
+		result["nodeDID"] = a.bindingManager.GetBoundDid()
+	}
+
 	// 信用评分
 	if a.scorer != nil {
 		did := ""
@@ -959,12 +1065,143 @@ func (a *App) GetModelInfo() map[string]interface{} {
 	if a.modelMgr == nil { return map[string]interface{}{"loaded": false} }
 	info := a.modelMgr.GetModelInfo()
 	return map[string]interface{}{
-		"path":         info.Path,
-		"name":         info.Name,
-		"parameters":   info.Parameters,
-		"quantization": info.Quantization,
-		"loaded":       info.Loaded,
+		"path":           info.Path,
+		"name":           info.Name,
+		"parameters":     info.Parameters,
+		"quantization":   info.Quantization,
+		"loaded":         info.Loaded,
+		"size":           info.Size,
+		"numLayers":      info.NumLayers,
+		"numExperts":     info.NumExperts,
+		"contextLength":  info.ContextLength,
 	}
+}
+
+// ── Performance Tuning ──
+
+// GetHardwareInfo returns system hardware metrics for performance tuning.
+func (a *App) GetHardwareInfo() map[string]interface{} {
+	vram, _ := gpuVRAM()
+	mem := systemMemory()
+	cpuCores := goruntime.NumCPU()
+	return map[string]interface{}{
+		"vramTotalMB":    vram,
+		"vramAvailMB":    vram / 2, // conservative estimate; DXGI would give precise value
+		"ramTotalMB":     mem,
+		"cpuCores":       cpuCores,
+	}
+}
+
+// SavePerformanceConfig persists the performance tuning config.
+func (a *App) SavePerformanceConfig(cfg map[string]interface{}) string {
+	configDir := filepath.Join(a.cfg.DataDir, "..", "config")
+	os.MkdirAll(configDir, 0700)
+	path := filepath.Join(configDir, "performance.json")
+	data, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil { return err.Error() }
+	if err := os.WriteFile(path, data, 0644); err != nil { return err.Error() }
+	return "ok"
+}
+
+// GetPerformanceConfig reads the saved performance tuning config.
+func (a *App) GetPerformanceConfig() map[string]interface{} {
+	path := filepath.Join(a.cfg.DataDir, "..", "config", "performance.json")
+	data, err := os.ReadFile(path)
+	if err != nil { return nil }
+	var cfg map[string]interface{}
+	if json.Unmarshal(data, &cfg) != nil { return nil }
+	return cfg
+}
+
+// EstimateVRAM returns estimated VRAM usage in MB for the given config.
+func (a *App) EstimateVRAM(cfg map[string]interface{}) map[string]interface{} {
+	// Rough estimation formula:
+	//   baseMB = params * (bitsPerWeight / 8)
+	//   + kvCacheMB = contextTokens * numLayers * 2 * kvBits / 8 / 1024 / 1024
+	info := a.GetModelInfo()
+	paramsStr, _ := info["parameters"].(string)
+	quant, _ := info["quantization"].(string)
+	numLayers, _ := info["numLayers"].(float64)
+	contextTokens := getFloatSafe(cfg, "contextTokens")
+	if contextTokens == 0 { contextTokens = 32768 }
+
+	params := parseParamSize(paramsStr) // e.g. "7B" → 7e9
+	bitsPerWeight := quantBits(quant)   // Q4_K_M → 4, Q8_0 → 8, default 16
+
+	gpuLayers := getFloatSafe(cfg, "gpuLayers")
+	if gpuLayers == 0 { gpuLayers = float64(numLayers) }
+	gpuFraction := gpuLayers / numLayers
+	if numLayers == 0 { gpuFraction = 1.0 }
+
+	kvBits := 16.0
+	if kv, _ := cfg["kvCacheQuant"].(string); kv == "Q8_0" { kvBits = 8.0 } else if kv == "Q4_0" { kvBits = 4.0 }
+
+	// Base model: GPU portion of weights
+	baseMB := params * bitsPerWeight / 8 * gpuFraction
+	// KV cache: contextTokens * numLayers * 2 (K+V) * kvBits / 8
+	kvCacheMB := contextTokens * numLayers * 2 * kvBits / 8 / 1024 / 1024
+	// Overhead ~15%
+	total := (baseMB + kvCacheMB) * 1.15
+
+	return map[string]interface{}{
+		"baseVRAM":    int(baseMB),
+		"kvCacheVRAM": int(kvCacheMB),
+		"totalVRAM":   int(total),
+	}
+}
+
+func parseParamSize(s string) float64 {
+	s = strings.ToUpper(strings.TrimSpace(s))
+	if strings.HasSuffix(s, "B") {
+		val := strings.TrimSuffix(s, "B")
+		if f, err := strconv.ParseFloat(val, 64); err == nil {
+			return f * 1e9
+		}
+	}
+	return 7e9 // default fallback
+}
+
+func quantBits(q string) float64 {
+	q = strings.ToUpper(q)
+	if strings.Contains(q, "Q2") { return 2 }
+	if strings.Contains(q, "Q3") { return 3 }
+	if strings.Contains(q, "Q4") { return 4 }
+	if strings.Contains(q, "Q5") { return 5 }
+	if strings.Contains(q, "Q6") { return 6 }
+	if strings.Contains(q, "Q8") { return 8 }
+	if q == "F16" { return 16 }
+	if q == "F32" { return 32 }
+	return 16 // default FP16
+}
+
+func gpuVRAM() (int, error) {
+	// Use PowerShell Get-CimInstance (works on Win10/Win11, wmic is deprecated)
+	out, err := runHidden("powershell", "-NoProfile", "-Command",
+		"(Get-CimInstance Win32_VideoController | Measure-Object -Property AdapterRAM -Sum).Sum")
+	if err != nil { return 0, err }
+	line := strings.TrimSpace(string(out))
+	if val, err := strconv.ParseInt(line, 10, 64); err == nil && val > 0 {
+		return int(val / 1024 / 1024), nil // bytes → MB
+	}
+	return 0, fmt.Errorf("no GPU VRAM detected")
+}
+
+func systemMemory() int {
+	out, err := runHidden("powershell", "-NoProfile", "-Command",
+		"(Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory")
+	if err != nil { return 0 }
+	line := strings.TrimSpace(string(out))
+	if val, err := strconv.ParseInt(line, 10, 64); err == nil && val > 0 {
+		return int(val / 1024 / 1024) // bytes → MB
+	}
+	return 0
+}
+
+// runHidden executes a command without showing a console window.
+func runHidden(name string, args ...string) ([]byte, error) {
+	cmd := exec.Command(name, args...)
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+	return cmd.Output()
 }
 
 // ── Phase 1-2: Steward Config & Personality ──
@@ -1057,32 +1294,141 @@ func saveInt(m map[string]interface{}, key string, target *int) {
 // ── Phase 4: Tools ──
 
 // GetToolsList returns all registered steward tools.
-func (a *App) GetToolsList() []map[string]interface{} {
-	if a.toolRegistry == nil { return nil }
-	tools := a.toolRegistry.ListAll()
+// ── MCP Skill Marketplace (Wails bindings) ──
+
+// GetSkillList returns all MCP skills in the marketplace.
+func (a *App) GetSkillList() []map[string]interface{} {
+	if a.toolRegistry == nil || a.toolRegistry.SkillRegistry == nil {
+		return nil
+	}
+	skills := a.toolRegistry.SkillRegistry.ListAll()
 	var result []map[string]interface{}
-	for _, t := range tools {
-		result = append(result, toolToMap(t))
+	for _, s := range skills {
+		result = append(result, map[string]interface{}{
+			"name":        s.Name,
+			"displayName": s.DisplayName,
+			"description": s.Description,
+			"category":    s.Category,
+			"author":      s.Author,
+			"version":     s.Version,
+			"mcpCommand":  s.MCPCommand,
+			"mcpArgs":     s.MCPArgs,
+			"status":      string(s.Status),
+			"tools":       s.Tools,
+			"rating":      s.Rating,
+			"downloads":   s.Downloads,
+		})
 	}
 	return result
 }
 
-// ToggleTool enables or disables a tool.
-func (a *App) ToggleTool(name string, enabled bool) string {
-	if a.toolRegistry == nil { return "tool registry not available" }
-	var err error
-	if enabled { err = a.toolRegistry.Enable(name) } else { err = a.toolRegistry.Disable(name) }
-	if err != nil { return err.Error() }
-	return "ok"
+// SearchSkills searches MCP skills by query string.
+func (a *App) SearchSkills(query string) []map[string]interface{} {
+	if a.toolRegistry == nil || a.toolRegistry.SkillRegistry == nil {
+		return nil
+	}
+	skills := a.toolRegistry.SkillRegistry.Search(query)
+	var result []map[string]interface{}
+	for _, s := range skills {
+		result = append(result, map[string]interface{}{
+			"name":        s.Name,
+			"displayName": s.DisplayName,
+			"description": s.Description,
+			"category":    s.Category,
+			"author":      s.Author,
+			"version":     s.Version,
+			"status":      string(s.Status),
+			"rating":      s.Rating,
+			"downloads":   s.Downloads,
+		})
+	}
+	return result
 }
 
-func toolToMap(t *steward.ToolDef) map[string]interface{} {
-	return map[string]interface{}{
-		"name": t.Name, "displayName": t.DisplayName, "description": t.Description,
-		"category": t.Category, "permissionLevel": t.PermissionLevel, "enabled": t.Enabled,
-		"endpoint": t.APIEndpoint, "method": t.APIMethod, "version": t.Version,
+// InstallSkill installs an MCP skill by name.
+func (a *App) InstallSkill(skillName string) map[string]interface{} {
+	if a.toolRegistry == nil || a.toolRegistry.SkillRegistry == nil {
+		return map[string]interface{}{"ok": false, "error": "skill registry not available"}
 	}
+	if err := a.toolRegistry.SkillRegistry.Install(skillName); err != nil {
+		return map[string]interface{}{"ok": false, "error": err.Error()}
+	}
+	// Start MCP client for the installed skill
+	se := a.toolRegistry.SkillRegistry.Get(skillName)
+	if se != nil && se.MCPCommand != "" {
+		mcp := steward.NewMCPClient(se.Name)
+		if err := mcp.Start(se.MCPCommand, se.MCPArgs...); err == nil {
+			if ae := a.modelMgr.GetAgentEngine(); ae != nil {
+				ae.AddMCPClient(mcp)
+			}
+			log.Printf("[MCP] skill %s client started", skillName)
+		}
+	}
+	return map[string]interface{}{"ok": true, "name": skillName}
 }
+
+// UninstallSkill uninstalls an MCP skill by name.
+func (a *App) UninstallSkill(skillName string) map[string]interface{} {
+	if a.toolRegistry == nil || a.toolRegistry.SkillRegistry == nil {
+		return map[string]interface{}{"ok": false, "error": "skill registry not available"}
+	}
+	if err := a.toolRegistry.SkillRegistry.Uninstall(skillName); err != nil {
+		return map[string]interface{}{"ok": false, "error": err.Error()}
+	}
+	return map[string]interface{}{"ok": true, "name": skillName}
+}
+
+// InstallSkillByURL installs an MCP skill from a URL.
+func (a *App) InstallSkillByURL(rawURL string) map[string]interface{} {
+	if a.toolRegistry == nil || a.toolRegistry.SkillRegistry == nil {
+		return map[string]interface{}{"ok": false, "error": "skill registry not available"}
+	}
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return map[string]interface{}{"ok": false, "error": "invalid URL: " + err.Error()}
+	}
+	resp, err := http.Get(u.String())
+	if err != nil {
+		return map[string]interface{}{"ok": false, "error": "fetch failed: " + err.Error()}
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	var se steward.SkillEntry
+	if err := json.Unmarshal(body, &se); err != nil {
+		return map[string]interface{}{"ok": false, "error": "bad skill JSON: " + err.Error()}
+	}
+	if se.Name == "" {
+		se.Name = filepath.Base(u.Path)
+	}
+	if err := a.toolRegistry.SkillRegistry.RegisterFromEntry(&se); err != nil {
+		return map[string]interface{}{"ok": false, "error": err.Error()}
+	}
+	return map[string]interface{}{"ok": true, "name": se.Name}
+}
+
+// InstallSkillByFile installs an MCP skill from a local file path.
+func (a *App) InstallSkillByFile(filePath string) map[string]interface{} {
+	if a.toolRegistry == nil || a.toolRegistry.SkillRegistry == nil {
+		return map[string]interface{}{"ok": false, "error": "skill registry not available"}
+	}
+	data, err := os.ReadFile(filePath)
+	if err != nil {
+		return map[string]interface{}{"ok": false, "error": "read failed: " + err.Error()}
+	}
+	var se steward.SkillEntry
+	if err := json.Unmarshal(data, &se); err != nil {
+		return map[string]interface{}{"ok": false, "error": "bad skill JSON: " + err.Error()}
+	}
+	if se.Name == "" {
+		se.Name = strings.TrimSuffix(filepath.Base(filePath), filepath.Ext(filePath))
+	}
+	if err := a.toolRegistry.SkillRegistry.RegisterFromEntry(&se); err != nil {
+		return map[string]interface{}{"ok": false, "error": err.Error()}
+	}
+	return map[string]interface{}{"ok": true, "name": se.Name}
+}
+
+// GetScoreHistory returns credit score change history (CR-08).
 
 // GetArbitrationInfo returns governance/arbitration status.
 func (a *App) GetArbitrationInfo() map[string]interface{} {
@@ -1187,6 +1533,91 @@ func (a *App) GetAgentConfig() map[string]interface{} {
 	}
 }
 
+// IssueC08Token issues a C-08 one-time authorization token for high-risk tool execution.
+// The token is self-signed with the node's Ed25519 private key and expires after 5 minutes.
+func (a *App) IssueC08Token(reason string) map[string]interface{} {
+	if a.credMgr == nil {
+		return map[string]interface{}{"ok": false, "error": "credential manager not available"}
+	}
+	if a.bindingManager == nil {
+		return map[string]interface{}{"ok": false, "error": "binding manager not available"}
+	}
+
+	seed := a.bindingManager.GetPairingSeed()
+	if len(seed) == 0 {
+		return map[string]interface{}{"ok": false, "error": "pairing seed not available"}
+	}
+
+	// Derive Ed25519 private key from pairing seed
+	privKey := ed25519.NewKeyFromSeed(seed[:ed25519.SeedSize])
+
+	// Generate UUID as token ID
+	txID := fmt.Sprintf("c08-%s", uuid.New().String())
+
+	issuedAt := time.Now().UTC()
+	expiresAt := issuedAt.Add(5 * time.Minute)
+
+	cred := &creds.Credential{
+		Context: "https://sovexis.io/credentials/v1",
+		ID:      fmt.Sprintf("cred:c08:%s", txID),
+		Type:    creds.TypeAgentAuthorization, // C-08
+		Version: "1.0",
+		Issuer: creds.IssuerInfo{
+			DID: a.bindingManager.GetBoundDid(),
+		},
+		Holder: creds.HolderInfo{
+			DID:  a.bindingManager.GetBoundDid(),
+			Role: "butler",
+		},
+		Subject: creds.SubjectInfo{
+			Action: reason,
+			Target: "high_risk_tool",
+		},
+		Permissions: creds.PermissionSet{
+			CanSign:      false,
+			CanPay:       false,
+			CanContract:  false,
+			CanDelegate:   false,
+			CanBroadcast: false,
+		},
+		Validity: creds.ValidityPeriod{
+			IssuedAt:  issuedAt.Format(time.RFC3339),
+			ExpiresAt: expiresAt.Format(time.RFC3339),
+			SingleUse: true,
+			Revocable: false,
+		},
+		Proof: creds.CredentialProof{
+			Type: "Ed25519Signature2020",
+		},
+	}
+
+	// Self-sign: sign the credential JSON (minus proof) with Ed25519
+	proofCopy := cred.Proof
+	cred.Proof = creds.CredentialProof{}
+	payload, _ := json.Marshal(cred)
+	sig := ed25519.Sign(privKey, payload)
+	cred.Proof = proofCopy
+	cred.Proof.ProofValue = base64.StdEncoding.EncodeToString(sig)
+	cred.Proof.Created = issuedAt.Format(time.RFC3339)
+	cred.Proof.VerificationMethod = fmt.Sprintf("did:sovexis:%s#keys-1", a.bindingManager.GetBoundDid())
+
+	// Store in credential manager
+	if err := a.credMgr.Load(cred); err != nil {
+		return map[string]interface{}{"ok": false, "error": "store token failed: " + err.Error()}
+	}
+
+	log.Printf("[C08] token issued: %s reason=%s expires=%s", txID, reason, expiresAt.Format(time.RFC3339))
+	return map[string]interface{}{"ok": true, "token": "ok:" + txID}
+}
+
+// CancelC08Token handles denial of a C-08 authorization request from the frontend.
+// The constitution blocked callback already stopped execution; this provides a clean
+// acknowledgement path for the user's explicit refusal.
+func (a *App) CancelC08Token(toolName string) string {
+	log.Printf("[C08] token cancelled by user for tool: %s", toolName)
+	return "ok"
+}
+
 // StewardChat sends a message to the steward and returns the reply.
 // Uses AgentEngine for compound task planning, falls back to direct inference.
 func (a *App) StewardChat(message string) string {
@@ -1209,7 +1640,61 @@ func (a *App) StewardChat(message string) string {
 	return reply
 }
 
-// injectNodeContext 在消息前注入当前节点状态上下文
+// StewardChatStream sends a message to the steward and streams tokens in real time.
+// Tokens are emitted via "steward-token" events, with "steward-token-done" on completion
+// or "steward-token-interrupted" on error.
+func (a *App) StewardChatStream(message string) {
+	if a.modelMgr == nil {
+		runtime.EventsEmit(a.ctx, "steward-token-interrupted", map[string]interface{}{
+			"error":   "管家推理引擎未初始化。请先配置模型。",
+			"partial": "",
+		})
+		return
+	}
+
+	message = a.injectNodeContext(message)
+	var fullReply strings.Builder
+
+	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				log.Printf("[StewardChatStream] panic: %v", r)
+			}
+			runtime.EventsEmit(a.ctx, "steward-token-done", map[string]interface{}{
+				"reply": fullReply.String(),
+			})
+		}()
+
+		err := a.modelMgr.GenerateStream(message, func(token string) {
+			runtime.EventsEmit(a.ctx, "steward-token", map[string]interface{}{
+				"token": token,
+			})
+			fullReply.WriteString(token)
+		})
+
+		if err != nil {
+			runtime.EventsEmit(a.ctx, "steward-token-interrupted", map[string]interface{}{
+				"error":   err.Error(),
+				"partial": fullReply.String(),
+			})
+		}
+	}()
+
+	// Auto-save to workspace (ST-08a)
+	if a.workspaceMgr != nil {
+		summary := fmt.Sprintf("Q: %s\n[streaming...]\n", truncate(message, 200))
+		a.workspaceMgr.SaveWorkspaceSummary("对话记录", summary)
+	}
+
+	// Update learning state (ST-06a)
+	if a.sceneCls != nil {
+		scene := a.sceneCls.Classify(message)
+		a.sceneCls.RecordPrediction(message, scene, scene, time.Now().Unix())
+	}
+}
+
+// injectNodeContext 在消息前注入节点状态 + 分层记忆检索上下文。
+// 嵌入模型未加载时记忆系统不启动，不注入任何上下文，管家直接告知用户。
 func (a *App) injectNodeContext(message string) string {
 	status := a.GetNodeStatus()
 	dashboard := a.GetDashboardData()
@@ -1221,14 +1706,32 @@ func (a *App) injectNodeContext(message string) string {
 	if s, ok := status["running"].(bool); ok && s {
 		running = "运行中"
 	}
+
+	// L1-L4: 分层记忆检索。缺嵌入模型 → 不注入，管家告知用户。
+	var memCtx string
+	if a.memoryStore != nil {
+		frags := a.memoryStore.RetrieveMemories(message, "", 3)
+		if len(frags) > 0 {
+			memCtx = "[相关历史记忆]\n"
+			for _, f := range frags {
+				memCtx += fmt.Sprintf("- %s\n", f.Summary)
+			}
+			memCtx += "\n"
+		}
+	}
+	// 嵌入模型不可用 → RetrieveMemories 返回 nil/空 → memCtx 为空 → 不注入历史上下文
+	// 管家在自己的人格中自然告知用户记忆功能暂不可用，不在这里硬编码提示。
+
 	ctx := fmt.Sprintf(
-		"[节点实时状态]\n"+
+		"%s"+
+			"[节点实时状态]\n"+
 			"运行状态: %s | 运行时间: %v\n"+
 			"信用等级: LV %.0f (经验 %.0f)\n"+
 			"存储: %.1f GB 已分配 | 设备: %.0f 台在线\n"+
 			"质押: 锁定 %.0f AGT / 可用 %.0f AGT\n"+
 			"绑定状态: %v\n\n"+
 			"[用户消息]\n%s",
+		memCtx,
 		running, status["uptime"],
 		getFloatSafe(credit, "level"), getFloatSafe(credit, "experience"),
 		getFloatSafe(storage, "claimed")/1e9, getFloatSafe(status, "deviceCount"),
@@ -1640,14 +2143,16 @@ func (a *App) spaceValidationLoop() {
 // ── 模型加载（主权推理方案）──
 
 // LoadModelFile 通过系统对话框选择 GGUF 文件并加载模型。
-// 先自动部署 DLL，然后调用 llama.cpp 加载。
+// 自动部署 DLL，读取 performance.json 合并参数后调用 llama.cpp 加载。
 func (a *App) LoadModelFile() map[string]interface{} {
-	// 首先确保运行时 DLL 就位
+	// Signal loading started
+	runtime.EventsEmit(a.ctx, "model-status", map[string]interface{}{"loaded": false, "status": "starting"})
+
 	if err := a.ensureLlamaDll(); err != nil {
+		runtime.EventsEmit(a.ctx, "model-status", map[string]interface{}{"loaded": false, "status": "error", "error": "DLL 部署失败: " + err.Error()})
 		return map[string]interface{}{"ok": false, "error": "DLL 部署失败: " + err.Error()}
 	}
 
-	// 打开文件选择对话框
 	path, err := runtime.OpenFileDialog(a.ctx, runtime.OpenDialogOptions{
 		Title: "选择 GGUF 模型文件",
 		Filters: []runtime.FileFilter{
@@ -1656,6 +2161,7 @@ func (a *App) LoadModelFile() map[string]interface{} {
 		},
 	})
 	if err != nil || path == "" {
+		runtime.EventsEmit(a.ctx, "model-status", map[string]interface{}{"loaded": false, "status": "cancelled"})
 		return map[string]interface{}{"ok": false, "error": "未选择文件"}
 	}
 
@@ -1664,15 +2170,46 @@ func (a *App) LoadModelFile() map[string]interface{} {
 	}
 
 	params := steward.DefaultInferenceParams()
+
+	// Merge saved performance config into params
+	perfCfg := a.GetPerformanceConfig()
+	if perfCfg != nil {
+		if v, ok := perfCfg["contextTokens"].(float64); ok && v > 0 { params.CtxSize = int(v) }
+		if v, ok := perfCfg["batchSize"].(float64); ok && v > 0 { params.BatchSize = int(v) }
+		if v, ok := perfCfg["gpuLayers"].(float64); ok && v >= 0 { params.GPULayers = int(v) }
+		if v, ok := perfCfg["cpuThreads"].(float64); ok && v > 0 { params.Threads = int(v) }
+		if v, ok := perfCfg["flashAttention"].(bool); ok { params.FlashAttention = v }
+		if v, ok := perfCfg["kvCacheQuant"].(string); ok && v != "" { params.KVCacheQuant = v }
+		if v, ok := perfCfg["keepInMemory"].(bool); ok { params.KeepInMemory = v }
+		if v, ok := perfCfg["moeCpuOffload"].(float64); ok && v >= 0 { params.MoECPUOffload = int(v) }
+	}
+
+	// Auto-detect GPU layers / threads if not set
+	if params.GPULayers == 0 {
+		vram, _ := gpuVRAM()
+		switch {
+		case vram >= 24000: params.GPULayers = 40
+		case vram >= 16000: params.GPULayers = 25
+		case vram >= 8000:  params.GPULayers = 15
+		default:            params.GPULayers = 5
+		}
+	}
+	if params.Threads == 4 { params.Threads = goruntime.NumCPU() }
+
+	runtime.EventsEmit(a.ctx, "model-status", map[string]interface{}{"loaded": false, "status": "loading", "name": "", "gpuLayers": params.GPULayers, "ctxSize": params.CtxSize})
+
 	err = a.modelMgr.LoadGGUFModel(path, params)
 	if err != nil {
+		runtime.EventsEmit(a.ctx, "model-status", map[string]interface{}{"loaded": false, "status": "error", "error": err.Error()})
 		return map[string]interface{}{"ok": false, "error": "模型加载失败: " + err.Error()}
 	}
 
 	info := a.modelMgr.GetModelInfo()
-	log.Printf("[Model] GGUF 模型已加载: %s", info.Name)
+	log.Printf("[Model] GGUF 模型已加载: %s (gpuLayers=%d ctxSize=%d)", info.Name, params.GPULayers, params.CtxSize)
 	runtime.EventsEmit(a.ctx, "model-status", map[string]interface{}{
-		"loaded": true, "name": info.Name, "path": info.Path,
+		"loaded": true, "status": "loaded", "name": info.Name, "path": info.Path,
+		"parameters": info.Parameters, "quantization": info.Quantization,
+		"gpuLayers": params.GPULayers, "ctxSize": params.CtxSize,
 	})
 
 	return map[string]interface{}{
@@ -1850,6 +2387,112 @@ func (a *App) ResetLearningState() string {
 		a.secureLogger.Info("system", "管家学习状态已重置")
 	}
 	return "ok"
+}
+
+// ExportMemories 将所有记忆导出为加密的 .svxmem 文件
+// password: 用户设置的导出密码
+// 使用设备绑定密钥进行加密，返回包含路径和文件大小的 map
+func (a *App) ExportMemories(password string) map[string]interface{} {
+	if a.memoryStore == nil {
+		return map[string]interface{}{"ok": false, "error": "记忆系统未初始化"}
+	}
+	if password == "" {
+		return map[string]interface{}{"ok": false, "error": "导出密码不能为空"}
+	}
+
+	// 弹出系统保存对话框让用户选路径
+	path, err := runtime.SaveFileDialog(a.ctx, runtime.SaveDialogOptions{
+		Title:           "导出记忆备份",
+		DefaultFilename: "sovexis-memories.svxmem",
+	})
+	if err != nil || path == "" {
+		return map[string]interface{}{"ok": false, "error": "用户取消了操作"}
+	}
+
+	// 获取设备绑定密钥
+	var deviceKey []byte
+	if a.bindingManager != nil {
+		deviceKey = a.bindingManager.GetPairingSeed()
+	}
+	if len(deviceKey) == 0 {
+		return map[string]interface{}{"ok": false, "error": "设备绑定密钥未就绪"}
+	}
+
+	// 使用 password + deviceKey 派生加密密钥
+	encKey := steward.DeriveEncryptionKey(deviceKey, password)
+
+	// 获取 steward DID 和 node DID
+	stewardDid := "self"
+	nodeDid := "self"
+	if a.bindingManager != nil {
+		nodeDid = a.bindingManager.GetBoundDid()
+	}
+	if nodeDid == "" {
+		nodeDid = "self"
+	}
+
+	// 调用 MemoryStore 导出
+	outPath, err := a.memoryStore.ExportPackage(path, stewardDid, nodeDid, encKey)
+	if err != nil {
+		return map[string]interface{}{"ok": false, "error": "导出失败: " + err.Error()}
+	}
+
+	// 获取文件大小
+	var size int64 = 0
+	if fi, statErr := os.Stat(outPath); statErr == nil {
+		size = fi.Size()
+	}
+
+	return map[string]interface{}{
+		"ok":   true,
+		"path": outPath,
+		"size": size,
+	}
+}
+
+// ImportMemories 导入并合并 .svxmem 记忆文件
+// filePath: 要导入的 .svxmem 文件路径
+// password: 导出时设置的密码
+func (a *App) ImportMemories(filePath string, password string) map[string]interface{} {
+	if a.memoryStore == nil {
+		return map[string]interface{}{"ok": false, "error": "记忆系统未初始化"}
+	}
+	if filePath == "" {
+		return map[string]interface{}{"ok": false, "error": "文件路径不能为空"}
+	}
+	if password == "" {
+		return map[string]interface{}{"ok": false, "error": "导入密码不能为空"}
+	}
+
+	// 检查文件是否存在
+	if _, err := os.Stat(filePath); os.IsNotExist(err) {
+		return map[string]interface{}{"ok": false, "error": "文件不存在: " + filePath}
+	}
+
+	// 获取设备绑定密钥
+	var deviceKey []byte
+	if a.bindingManager != nil {
+		deviceKey = a.bindingManager.GetPairingSeed()
+	}
+	if len(deviceKey) == 0 {
+		return map[string]interface{}{"ok": false, "error": "设备绑定密钥未就绪"}
+	}
+
+	// 使用 password + deviceKey 派生解密密钥
+	decKey := steward.DeriveEncryptionKey(deviceKey, password)
+
+	// 调用 MemoryStore 导入
+	if err := a.memoryStore.ImportPackage(filePath, decKey, ""); err != nil {
+		return map[string]interface{}{"ok": false, "error": "导入失败: " + err.Error()}
+	}
+
+	// 统计当前记忆数量
+	count := a.memoryStore.MemoryCount()
+
+	return map[string]interface{}{
+		"ok":    true,
+		"count": count,
+	}
 }
 
 // GetModelConfig 返回当前模型推理参数

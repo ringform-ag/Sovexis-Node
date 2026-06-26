@@ -12,6 +12,12 @@
   /* ───── state ───── */
   var state = { page:'chat', dashboard:null, chatMsgs:[], dark:false, nodeInterval:null, stewardSk:null, sessions:[], activeSessionId:null, activeNodeId:'local' };
 
+  // Streaming state
+  var streamEl = null;           // Current streaming message DOM element
+  var streamBuffer = '';         // Accumulated text before debounced DOM write
+  var streamTimer = null;        // Debounce timer for DOM updates
+  var streamDebounceMs = 50;     // 50ms debounce for batch DOM updates
+
   var LS_KEY_SESSIONS = 'sovexis-chat-sessions';
   var LS_KEY_DIVIDER = 'sovexis-chat-dividers';
 
@@ -201,12 +207,65 @@
   /* ═══════════════ CHAT ═══════════════ */
   function addChatMsg(role, text) {
     state.chatMsgs.push({ role: role, text: text });
-    var c = $('#chat-msgs'); if (!c) return;
+    var c = $('#chat-msgs'); if (!c) return null;
     var d = document.createElement('div');
     d.className = 'chat-msg ' + role;
     d.textContent = text;
     c.appendChild(d);
     c.scrollTop = c.scrollHeight;
+    return d;
+  }
+
+  // appendTextToMsg appends text to the last message DOM element
+  function appendTextToMsg(el, text) {
+    if (!el) return;
+    el.textContent = (el.textContent || '') + text;
+    // Update the corresponding state entry
+    var last = state.chatMsgs[state.chatMsgs.length - 1];
+    if (last) last.text = el.textContent;
+    var c = $('#chat-msgs');
+    if (c) c.scrollTop = c.scrollHeight;
+  }
+
+  // renderConfirmCard renders a confirmation card in the chat for tool authorization
+  function renderConfirmCard(toolName, reason) {
+    var c = $('#chat-msgs'); if (!c) return;
+    var card = document.createElement('div');
+    card.className = 'chat-msg confirm-card';
+    var safeName = esc(toolName || '未知工具');
+    var safeReason = esc(reason || '管家请求执行操作');
+    card.innerHTML = '<div class="confirm-card-body">' +
+      '<div class="confirm-card-icon">&#x26A0;</div>' +
+      '<div class="confirm-card-title">工具执行确认</div>' +
+      '<div class="confirm-card-tool">工具: <strong>' + safeName + '</strong></div>' +
+      '<div class="confirm-card-reason">原因: ' + safeReason + '</div>' +
+      '<div class="confirm-card-actions">' +
+      '<button class="btn btn-primary btn-confirm-approve" data-tool="' + safeName + '">确认授权</button>' +
+      '<button class="btn btn-small btn-confirm-deny" data-tool="' + safeName + '">拒绝</button>' +
+      '</div></div>';
+    c.appendChild(card);
+    c.scrollTop = c.scrollHeight;
+
+    // Bind approve button
+    var approveBtn = card.querySelector('.btn-confirm-approve');
+    if (approveBtn) approveBtn.addEventListener('click', function() {
+      cb('IssueC08Token', toolName);
+      card.querySelector('.confirm-card-body').innerHTML =
+        '<div class="confirm-card-result">已授权执行 &quot;' + safeName + '&quot;</div>';
+    });
+
+    // Bind deny button
+    var denyBtn = card.querySelector('.btn-confirm-deny');
+    if (denyBtn) denyBtn.addEventListener('click', function() {
+      cb('CancelC08Token', toolName);
+      card.querySelector('.confirm-card-body').innerHTML =
+        '<div class="confirm-card-result denied">已拒绝 &quot;' + safeName + '&quot;</div>';
+    });
+  }
+
+  function esc(s) {
+    if (!s) return '';
+    return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
   }
 
   /* ── Session List · localStorage based ── */
@@ -244,8 +303,8 @@
         if (lastMsg.length > 24) lastMsg = lastMsg.substring(0, 24) + '…';
       }
       var h = '<div class="chat-session-card' + active + '" data-sid="' + esc(s.id) + '" onclick="window._selectSession(\'' + esc(s.id) + '\')">';
-      // avatar (grayscale when offline)
-      h += '<div class="session-avatar' + (online ? ' online' : '') + '"><span>' + letter + '</span></div>';
+      // avatar click → open identity card (local or peer)
+      h += '<div class="session-avatar' + (online ? ' online' : '') + '" onclick="event.stopPropagation();window._openPeerIdentity(\'' + esc(s.id) + '\')"><span>' + letter + '</span></div>';
       // body: 3 rows
       h += '<div class="session-body">';
       h += '<div class="session-row1">';
@@ -518,15 +577,19 @@
     // Save to localStorage
     saveSessionMessages(state.activeSessionId, state.chatMsgs);
     var sess = state.sessions.find(function(s) { return s.id === state.activeSessionId; });
-    var reply;
     if (sess && sess.isLocal) {
-      reply = await cb('StewardChat', text);
+      // Stream mode: create placeholder and call StewardChatStream
+      streamEl = addChatMsg('assistant', '');
+      streamBuffer = '';
+      cb('StewardChatStream', text);
+      // Stream tokens arrive via EventsOn('steward-token') in init()
     } else if (sess) {
-      reply = await cb('SendP2PMessage', sess.id, text);
+      var reply = await cb('SendP2PMessage', sess.id, text);
+      addChatMsg('assistant', reply || '（未收到回复）');
     } else {
-      reply = await cb('StewardChat', text);
+      var reply2 = await cb('StewardChat', text);
+      addChatMsg('assistant', reply2 || '（未收到回复）');
     }
-    addChatMsg('assistant', reply || '（未收到回复）');
     // Save reply to localStorage
     saveSessionMessages(state.activeSessionId, state.chatMsgs);
     updateSendButton();
@@ -534,6 +597,18 @@
 
   async function proactiveGreet() {
     if (state.activeSessionId !== 'local') return;
+
+    // Check if this is a first visit — show quick-start guide messages
+    if (!localStorage.getItem('sovexis-onboarded')) {
+      localStorage.setItem('sovexis-onboarded', 'true');
+      addChatMsg('assistant', '欢迎！我是你的 Sovexis 加密管家。以下是几个快速上手指令：');
+      addChatMsg('assistant', '🗨️ **搜索与问答**\n直接告诉我你想找什么，我会搜索你的笔记和记忆。例如：「帮我找上周关于合同的记录」');
+      addChatMsg('assistant', '🔐 **管理身份与凭证**\n我可以帮你管理 DID 身份、凭证和授权。例如：「我的身份」或「看看我的凭证」');
+      addChatMsg('assistant', '📊 **节点与网络**\n随时查看你的节点状态、连接情况和网络健康。例如：「状态」或「检查网络」');
+      scrollToBottom();
+      return; // onboarding messages are enough; skip LLM greet on first visit
+    }
+
     try {
       var d = state.dashboard || await cb('GetDashboardData');
       if (d) state.dashboard = d;
@@ -662,20 +737,15 @@
     } else {
       h += '<div class="card"><div class="card-title">个性设置</div><div class="card-sub">' + esc(sk.name || '管家') + '</div></div>';
     }
-    if (window.Settings && Settings.renderStewardTools) {
-      h += Settings.renderStewardTools(sk);
+    if (window.Settings && Settings.renderToolsStg) {
+      h += Settings.renderToolsStg(sk);
     } else {
       h += '<div class="card"><div class="card-title">工具</div><div class="card-sub">---</div></div>';
     }
-    if (window.Settings && Settings.renderStewardLearning) {
-      h += Settings.renderStewardLearning(sk);
+    if (window.Settings && Settings.renderLearning) {
+      h += Settings.renderLearning(sk);
     } else {
       h += '<div class="card"><div class="card-title">学习</div><div class="card-sub">---</div></div>';
-    }
-    if (window.Settings && Settings.renderStewardModel) {
-      h += Settings.renderStewardModel(sk);
-    } else {
-      h += '<div class="card"><div class="card-title">模型</div><div class="card-sub">---</div></div>';
     }
     if (window.Settings && Settings.renderStewardAbout) {
       h += Settings.renderStewardAbout(sk);
@@ -698,7 +768,6 @@
 
   /* ═══════════════ TOOLS ═══════════════ */
   async function renderToolsPage() {
-    var tools = await cb('GetToolsList') || [];
     var builtins = [
       { n:'网络状态查询', d:'查询P2P网络连接状态和信任评分', m:'query_network_status' },
       { n:'信用评分管理', d:'查询和管理节点的信用等级',           m:'query_credit_score' },
@@ -707,45 +776,49 @@
       { n:'外部信息搜索', d:'联网搜索外部信息和知识',             m:'search_external_info' },
       { n:'P2P消息发送',  d:'向其他节点发送P2P消息',             m:'send_p2p_message' }
     ];
-    var h = '<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:10px">';
-    builtins.forEach(function(t, idx) {
-      var e = tools.find(function(x) { return x.method === t.m; });
-      h += '<div class="card skill-card">';
-      h += '<button class="skill-menu-btn" data-sidx="' + idx + '" data-tool="' + esc(t.m) + '" data-name="' + esc(t.n) + '" title="管理" onclick="event.stopPropagation();window._openSkillMenu(\'' + esc(t.m) + '\',\'' + esc(t.n) + '\')">⋮</button>';
-      h += '<div class="card-title">' + esc(t.n) + '</div>';
-      h += '<div class="card-sub">' + esc(t.d) + '</div>';
-      h += '<div style="margin-top:8px;display:flex;justify-content:space-between;align-items:center">';
-      h += '<span class="badge badge-green">基础</span>';
-      h += '<button class="toggle on"></button>';
-      h += '</div></div>';
-    });
-    // 探索更多技能 placeholder
-    h += '<div class="card" style="border:1px dashed var(--border);display:flex;align-items:center;justify-content:center;min-height:120px;cursor:pointer;opacity:0.6">';
-    h += '<div style="text-align:center;color:var(--text-hint)">';
-    h += '<div style="font-size:24px;margin-bottom:6px">+</div>';
-    h += '<div style="font-size:13px">探索更多技能</div>';
+    var h = '<div class="card"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">';
+    h += '<div class="card-title" style="font-size:13px;margin-bottom:0">内置工具</div>';
+    h += '<div style="display:flex;gap:6px">';
+    h += '<button class="btn btn-small btn-primary" id="btn-skill-url" style="font-size:11px">+ URL 添加</button>';
+    h += '<button class="btn btn-small" id="btn-skill-file" style="font-size:11px">+ 文件选择</button>';
     h += '</div></div>';
-    h += '</div>';
+    h += '<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:8px">';
+    builtins.forEach(function(t, idx) {
+      h += '<div class="card skill-card">';
+      h += '<div class="card-title" style="font-size:12px">' + esc(t.n) + '</div>';
+      h += '<div class="card-sub" style="font-size:11px">' + esc(t.d) + '</div>';
+      h += '<div style="margin-top:6px"><span class="badge badge-green" style="font-size:10px">内置</span></div>';
+      h += '</div>';
+    });
+    h += '</div></div>';
+
     var content = $('#tools-content');
     if (content) content.innerHTML = h;
 
-    $$('[data-tool]').forEach(function(el) {
-      if (el.classList.contains('toggle')) {
-        el.addEventListener('click', function() {
-          this.classList.toggle('on');
-          cb('ToggleTool', this.dataset.tool, this.classList.contains('on'));
-        });
+    // URL 添加
+    var urlBtn = $('#btn-skill-url');
+    if (urlBtn) urlBtn.addEventListener('click', function() {
+      var url = prompt('输入 MCP 技能包 URL 或本地路径：');
+      if (url && url.trim()) {
+        cb('InstallSkillByURL', url.trim()).then(function(r) {
+          if (r && r.ok !== false) { alert('技能已添加：' + (r.name || url)); }
+          else { alert('添加失败：' + ((r && r.error) || '未知错误')); }
+        }).catch(function() { alert('添加失败'); });
+      }
+    });
+
+    // 文件选择添加
+    var fileBtn = $('#btn-skill-file');
+    if (fileBtn) fileBtn.addEventListener('click', async function() {
+      var file = await cb('OpenFileDialog', '选择 MCP 技能配置', '*.json;*.yaml');
+      if (file) {
+        cb('InstallSkillByFile', file).then(function(r) {
+          if (r && r.ok !== false) { alert('技能已添加：' + (r.name || file)); }
+          else { alert('添加失败：' + ((r && r.error) || '未知错误')); }
+        }).catch(function() { alert('添加失败'); });
       }
     });
   }
-
-  window._openSkillMenu = function(method, name) {
-    var modal = $('#modal-skillmgmt');
-    if (!modal) return;
-    var title = $('#skillmgmt-title');
-    if (title) title.textContent = '技能管理 · ' + (name || method);
-    modal.classList.add('show');
-  };
 
   /* ═══════════════ SERVICES ═══════════════ */
   async function renderServicesPage() {
@@ -1636,14 +1709,150 @@
     }
   }
 
-  /* ═══════════════ AVATAR ──> NodeInfo modal ═══════════════ */
+  /* ═══════════════ AVATAR IDENTITY CARD ═══════════════ */
+  // Distinction: clicking the logo shows the LOCAL node identity.
+  // Session cards (chat sidebar) show the currently selected peer's identity.
   function initAvatar() {
-    var logo = $('#sb-logo');
-    if (logo) {
-      logo.addEventListener('click', function() {
-        if (window.NodeInfo && NodeInfo.openNodeInfo) NodeInfo.openNodeInfo();
+    var logo = document.getElementById('sb-logo');
+    var card = document.createElement('div');
+    card.id = 'identity-card';
+    card.style.cssText = 'position:fixed;top:84px;left:80px;width:280px;background:var(--bg-panel);border:1px solid var(--border);border-radius:12px;box-shadow:0 8px 32px rgba(0,0,0,.18);padding:20px;z-index:999;display:none;flex-direction:column;gap:14px;font-size:13px;color:var(--text)';
+    document.body.appendChild(card);
+
+    var avatarImg = null;
+    var currentCardTarget = 'local'; // 'local' or session.id
+
+    function renderLocalCard() {
+      var dash = state.dashboard || {};
+      var st = dash.status || {};
+      var credit = dash.credit || {};
+      var nodeName = st.nodeName || st.name || dash.nodeName || 'Sovexis Node';
+      var did = dash.nodeDID || st.did || '';
+      var didShort = did.length > 6 ? '...' + did.slice(-6) : (did || '未绑定');
+      var connected = st.connected || st.bindingStatus === 'bound';
+      var connText = connected
+        ? '已连接至 ' + (st.boundTo || st.peerName || '主终端')
+        : '未连接到加密网络';
+      var level = credit.level || 0;
+      var exp = credit.experience || 0;
+      var expMax = Math.max(exp, 100);
+      var expPct = Math.round(exp / expMax * 100);
+
+      var h = '';
+      h += '<div style="display:flex;align-items:center;gap:14px">';
+      h += '<div id="id-card-avatar" style="width:56px;height:56px;border-radius:50%;overflow:hidden;cursor:pointer;flex-shrink:0;' + (avatarImg ? 'background:url(' + avatarImg + ') center/cover' : 'background:var(--org)') + '">';
+      if (!avatarImg) h += '<span style="display:flex;align-items:center;justify-content:center;height:100%;color:#fff;font-size:22px;font-weight:700">S</span>';
+      h += '</div>';
+      h += '<div style="flex:1;min-width:0">';
+      h += '<div style="font-weight:600;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(nodeName) + '</div>';
+      h += '<div style="font-size:11px;color:' + (connected ? 'var(--grn)' : 'var(--text-hint)') + '">' + connText + '</div>';
+      h += '</div></div>';
+
+      h += '<div style="background:var(--bg);border-radius:8px;padding:10px">';
+      h += '<div style="display:flex;justify-content:space-between;margin-bottom:4px"><span style="font-size:11px;color:var(--text-hint)">信用等级</span><span style="font-weight:700;color:var(--org)">LV ' + level + '</span></div>';
+      h += '<div style="height:6px;background:var(--border);border-radius:3px;overflow:hidden"><div style="height:100%;width:' + expPct + '%;background:var(--org);border-radius:3px;transition:width .3s"></div></div>';
+      h += '<div style="margin-top:2px;font-size:10px;color:var(--text-hint);text-align:right">经验 ' + exp + '</div>';
+      h += '</div>';
+
+      h += '<div style="font-size:10px;color:var(--text-hint);word-break:break-all">Sovexis DID: <span style="color:var(--text);font-family:monospace">' + esc(didShort) + '</span></div>';
+
+      card.innerHTML = h;
+
+      var av = document.getElementById('id-card-avatar');
+      if (av) av.addEventListener('click', function() {
+        cb('OpenFileDialog', '选择头像图片', '*.png;*.jpg;*.jpeg;*.webp').then(cropAvatar);
       });
     }
+
+    function renderPeerCard(sess) {
+      // Peer node identity: show what we know about the remote peer
+      var name = sess.nodeName || sess.stewardName || sess.topic || '远程节点';
+      var letter = (sess.stewardName || sess.topic || 'S')[0].toUpperCase();
+      var peerDID = sess.id; // session ID is the peer DID
+      var didShort = peerDID.length > 6 ? '...' + peerDID.slice(-6) : peerDID;
+      var online = sess.online;
+      var connText = online ? '在线 · 加密信道已建立' : '离线 · 无活动连接';
+      var level = sess.trustLevel || 0;
+
+      var h = '';
+      h += '<div style="display:flex;align-items:center;gap:14px">';
+      h += '<div style="width:56px;height:56px;border-radius:50%;background:var(--org);display:flex;align-items:center;justify-content:center;flex-shrink:0">';
+      h += '<span style="color:#fff;font-size:22px;font-weight:700">' + letter + '</span></div>';
+      h += '<div style="flex:1;min-width:0">';
+      h += '<div style="font-weight:600;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(name) + '</div>';
+      h += '<div style="font-size:11px;color:' + (online ? 'var(--grn)' : 'var(--text-hint)') + '">' + connText + '</div>';
+      h += '</div></div>';
+
+      h += '<div style="background:var(--bg);border-radius:8px;padding:10px">';
+      h += '<div style="display:flex;justify-content:space-between;margin-bottom:4px"><span style="font-size:11px;color:var(--text-hint)">信任等级</span><span style="font-weight:700;color:var(--org)">LV ' + level + '</span></div>';
+      h += '<div style="margin-top:2px;font-size:10px;color:var(--text-hint);text-align:right">' + (online ? '已建立 Noise 加密信道' : '未建立连接') + '</div>';
+      h += '</div>';
+
+      h += '<div style="font-size:10px;color:var(--text-hint);word-break:break-all">Sovexis DID: <span style="color:var(--text);font-family:monospace">' + esc(didShort) + '</span></div>';
+
+      card.innerHTML = h;
+    }
+
+    function openCard(targetId) {
+      currentCardTarget = targetId;
+      if (targetId === 'local') {
+        renderLocalCard();
+      } else {
+        var sess = state.sessions.find(function(s) { return s.id === targetId; });
+        if (sess) { renderPeerCard(sess); } else { renderLocalCard(); }
+      }
+      card.style.display = 'flex';
+    }
+
+    function cropAvatar(path) {
+      if (!path) return;
+      var img = new Image();
+      img.onload = function() {
+        var size = Math.min(img.naturalWidth, img.naturalHeight, 256);
+        var canvas = document.createElement('canvas');
+        canvas.width = size; canvas.height = size;
+        var ctx = canvas.getContext('2d');
+        ctx.beginPath();
+        ctx.arc(size/2, size/2, size/2, 0, Math.PI*2);
+        ctx.clip();
+        var sx = Math.max(0, (img.naturalWidth - size) / 2);
+        var sy = Math.max(0, (img.naturalHeight - size) / 2);
+        ctx.drawImage(img, sx, sy, size, size, 0, 0, size, size);
+        avatarImg = canvas.toDataURL('image/png');
+        var logoEl = document.getElementById('sb-logo');
+        if (logoEl) {
+          logoEl.style.background = 'url(' + avatarImg + ') center/cover';
+          var span = logoEl.querySelector('span');
+          if (span) span.style.display = 'none';
+        }
+        renderLocalCard();
+      };
+      img.src = 'file:///' + path.replace(/\\/g, '/');
+    }
+
+    // Logo click → open local identity card (toggle)
+    logo.addEventListener('click', function(e) {
+      e.stopPropagation();
+      if (card.style.display === 'flex' && currentCardTarget === 'local') {
+        card.style.display = 'none'; return;
+      }
+      openCard('local');
+    });
+
+    // Session avatar click → open peer identity card
+    window._openPeerIdentity = function(sessionId) {
+      if (card.style.display === 'flex' && currentCardTarget === sessionId) {
+        card.style.display = 'none'; return;
+      }
+      openCard(sessionId);
+    };
+
+    // Close card on outside click
+    document.addEventListener('click', function(e) {
+      if (card.style.display === 'flex' && !card.contains(e.target) && e.target !== logo && !logo.contains(e.target)) {
+        card.style.display = 'none';
+      }
+    });
   }
 
   /* ═══════════════ INIT ═══════════════ */
@@ -1691,6 +1900,67 @@
           var el = document.getElementById('sb-logo-letter');
           if (el && data.boundDid) el.textContent = data.boundDid.charAt(0).toUpperCase();
         }
+      });
+    } catch(_) {}
+
+    // Listen for steward streaming tokens
+    try {
+      window.runtime.EventsOn('steward-token', function(data) {
+        if (!data || !data.token) return;
+        streamBuffer += data.token;
+        if (streamTimer) clearTimeout(streamTimer);
+        streamTimer = setTimeout(function() {
+          if (streamEl) {
+            appendTextToMsg(streamEl, streamBuffer);
+            streamBuffer = '';
+          }
+          streamTimer = null;
+        }, streamDebounceMs);
+      });
+    } catch(_) {}
+
+    // Listen for steward-token-stream-end to flush remaining buffer
+    try {
+      window.runtime.EventsOn('steward-token-end', function() {
+        if (streamTimer) {
+          clearTimeout(streamTimer);
+          streamTimer = null;
+        }
+        if (streamBuffer && streamEl) {
+          appendTextToMsg(streamEl, streamBuffer);
+          streamBuffer = '';
+        }
+        streamEl = null;
+        saveSessionMessages(state.activeSessionId, state.chatMsgs);
+        updateSendButton();
+      });
+    } catch(_) {}
+
+    // Listen for steward-token-interrupted
+    try {
+      window.runtime.EventsOn('steward-token-interrupted', function() {
+        if (streamTimer) {
+          clearTimeout(streamTimer);
+          streamTimer = null;
+        }
+        if (streamBuffer && streamEl) {
+          appendTextToMsg(streamEl, streamBuffer);
+          streamBuffer = '';
+        }
+        if (streamEl) {
+          appendTextToMsg(streamEl, ' [流式中断]');
+        }
+        streamEl = null;
+        saveSessionMessages(state.activeSessionId, state.chatMsgs);
+        updateSendButton();
+      });
+    } catch(_) {}
+
+    // Listen for steward confirmation requests
+    try {
+      window.runtime.EventsOn('steward-confirm', function(data) {
+        if (!data) return;
+        renderConfirmCard(data.toolName, data.reason);
       });
     } catch(_) {}
 

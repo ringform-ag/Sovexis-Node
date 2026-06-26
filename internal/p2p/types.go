@@ -34,4 +34,5 @@ type PeerInfo struct {
 	IsServiceProvider bool      `json:"isServiceProvider,omitempty"` // SYNC-004: 服务商标记
 	ServiceTypes      []string  `json:"serviceTypes,omitempty"`      // SYNC-004: 服务类型
 	CreditLevel       int       `json:"creditLevel,omitempty"`       // 从 C-05 凭证提取的 trust_level；C-05 不存在则为 0
+	CreditStatus      string    `json:"creditStatus,omitempty"`      // "active" | "pending" | "suspended" | "malicious"
 }

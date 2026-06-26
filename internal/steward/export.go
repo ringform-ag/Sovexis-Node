@@ -380,6 +380,17 @@ func derivePackageKey(masterPrivKey []byte) []byte {
 	return key
 }
 
+// DeriveEncryptionKey combines a device binding key and user password to produce
+// an AES-256 key suitable for encrypting/decrypting .svxmem memory bundles.
+func DeriveEncryptionKey(deviceKey []byte, password string) []byte {
+	// Combine device key and password using HKDF
+	combined := append(deviceKey, []byte(password)...)
+	r := hkdf.New(sha256.New, combined, nil, []byte("sovexis-memory-export"))
+	key := make([]byte, 32)
+	io.ReadFull(r, key)
+	return key
+}
+
 func encryptPackage(key, plaintext []byte) ([]byte, error) {
 	block, err := aes.NewCipher(key)
 	if err != nil {

@@ -21,6 +21,10 @@ type NoiseSession struct {
 	PeerConn      net.Conn  // NP-01a: P2P TCP连接 (用于实际网络写入)
 	isP2P         bool      // 是否为 P2P 会话（区别于 App 会话）
 
+	// Handshake metadata extracted during session setup
+	CreditStatus string `json:"creditStatus,omitempty"` // "active" | "pending" | "suspended"
+	ActiveDID    string `json:"activeDid,omitempty"`    // active identity DID
+
 	mu sync.RWMutex // 保护密钥
 }
 

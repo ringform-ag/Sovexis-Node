@@ -15,13 +15,42 @@ import (
 func (s *Server) handleLiveness(c *gin.Context) {
 	pubKey := base64.StdEncoding.EncodeToString(s.deps.NoiseManager.GetStaticPublicKey())
 	nodeDid := "node:" + hexSha256(pubKey)[:16]
-	c.JSON(http.StatusOK, gin.H{
+
+	resp := gin.H{
 		"status":    "alive",
 		"version":   "0.1.0",
 		"timestamp": time.Now().Unix(),
 		"publicKey": pubKey,
 		"did":       nodeDid,
-	})
+	}
+
+	// 添加信用等级/经验 (从 scorer + binding 提取)
+	if s.deps.Scorer != nil {
+		did := "self"
+		if s.deps.BindingManager != nil {
+			did = s.deps.BindingManager.GetBoundDid()
+		}
+		if did == "" {
+			did = "self"
+		}
+		if profile, err := s.deps.Scorer.GetCreditProfile(did); err == nil && profile != nil {
+			resp["creditLevel"] = profile.Level
+			resp["creditExperience"] = profile.Experience
+		} else {
+			resp["creditLevel"] = 0
+			resp["creditExperience"] = 0
+		}
+	}
+
+	// 如果模型已加载，附上模型名
+	if s.deps.ModelMgr != nil {
+		info := s.deps.ModelMgr.GetModelInfo()
+		if info.Loaded && info.Name != "" {
+			resp["model"] = info.Name
+		}
+	}
+
+	c.JSON(http.StatusOK, resp)
 }
 
 func (s *Server) handleReadiness(c *gin.Context) {

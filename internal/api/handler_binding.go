@@ -8,6 +8,7 @@ import (
 	"net/http"
 
 	"github.com/gin-gonic/gin"
+	"github.com/sovexis/node/internal/node"
 )
 
 // ── P1.2 Binding Lifecycle ──
@@ -131,6 +132,45 @@ func (s *Server) handleBindingPublicKey(c *gin.Context) {
 	pub := s.deps.BindingManager.GetPairingPublicKey()
 	c.JSON(http.StatusOK, gin.H{
 		"publicKey": base64.StdEncoding.EncodeToString(pub),
+	})
+}
+
+// handleBindingMigrate POST /binding/migrate
+func (s *Server) handleBindingMigrate(c *gin.Context) {
+	if s.deps.BindingManager == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "binding manager not initialized"})
+		return
+	}
+
+	var req node.MigrateBindingRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request: " + err.Error()})
+		return
+	}
+
+	resp, err := s.deps.BindingManager.VerifyAndMigrateBinding(req)
+	if err != nil {
+		// 审计记录
+		if s.deps.SecureLogger != nil {
+			s.deps.SecureLogger.Warn("binding", fmt.Sprintf("migration verification failed from device %s: %v", req.DeviceDid, err))
+		}
+		c.JSON(http.StatusForbidden, gin.H{"error": err.Error(), "status": string(node.BindingMigrated)})
+		return
+	}
+
+	// 推送绑定状态变更
+	PushBindingStatus(string(node.BindingMigrated), resp.NewDid)
+
+	// 安全日志
+	if s.deps.SecureLogger != nil {
+		s.deps.SecureLogger.Info("binding", fmt.Sprintf("migration completed: %s -> %s", req.OldDid, resp.NewDid))
+	}
+
+	log.Printf("[Binding] 绑定迁移成功: %s -> %s", req.OldDid, resp.NewDid)
+	c.JSON(http.StatusOK, gin.H{
+		"status":     string(node.BindingMigrated),
+		"newDid":     resp.NewDid,
+		"migratedAt": resp.MigratedAt,
 	})
 }
 

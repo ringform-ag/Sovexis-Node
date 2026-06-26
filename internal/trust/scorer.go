@@ -184,7 +184,10 @@ type CreditStore interface {
 func NewScorer() *Scorer {
 	pub, priv, err := ed25519.GenerateKey(nil)
 	if err != nil {
-		panic("failed to generate Oracle key: " + err.Error())
+		log.Printf("[Scorer] failed to generate Oracle key: %v — using empty scorer", err)
+		return &Scorer{
+			profiles: make(map[string]*CreditProfile),
+		}
 	}
 	pubB64 := base64.StdEncoding.EncodeToString(pub)
 	return &Scorer{
@@ -199,7 +202,8 @@ func NewScorer() *Scorer {
 func NewScorerWithStore(store CreditStore) *Scorer {
 	pub, priv, err := ed25519.GenerateKey(nil)
 	if err != nil {
-		panic("failed to generate Oracle key: " + err.Error())
+		log.Printf("[Scorer] failed to generate Oracle key: %v — using empty scorer", err)
+		return &Scorer{store: store, profiles: make(map[string]*CreditProfile)}
 	}
 	pubB64 := base64.StdEncoding.EncodeToString(pub)
 	s := &Scorer{

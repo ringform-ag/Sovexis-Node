@@ -18,7 +18,10 @@ import (
 const (
 	ollamaBaseURL      = "http://localhost:11434"
 	ollamaGeneratePath = "/api/generate"
+	ollamaChatPath     = "/api/chat"
 	ollamaListPath     = "/api/tags"
+	ollamaPullPath     = "/api/pull"
+	ollamaShowPath     = "/api/show"
 	ollamaTimeout      = 120 * time.Second
 )
 
@@ -133,6 +136,172 @@ func (oc *OllamaClient) ListModels() ([]string, error) {
 		names[i] = m.Name
 	}
 	return names, nil
+}
+
+// PullModel pulls a model from the Ollama registry.
+func (oc *OllamaClient) PullModel(modelName string) error {
+	reqBody := map[string]string{"name": modelName}
+	payload, _ := json.Marshal(reqBody)
+
+	req, err := http.NewRequest("POST", oc.baseURL+ollamaPullPath, bytes.NewReader(payload))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+
+	resp, err := oc.httpClient.Do(req)
+	if err != nil {
+		return fmt.Errorf("pull model %s: %w", modelName, err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(resp.Body)
+		return fmt.Errorf("pull model %s returned %d: %s", modelName, resp.StatusCode, string(body))
+	}
+	return nil
+}
+
+// ShowModel returns model details (modelfile, parameters, etc.)
+func (oc *OllamaClient) ShowModel(modelName string) (map[string]interface{}, error) {
+	reqBody := map[string]string{"name": modelName}
+	payload, _ := json.Marshal(reqBody)
+
+	req, err := http.NewRequest("POST", oc.baseURL+ollamaShowPath, bytes.NewReader(payload))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+
+	resp, err := oc.httpClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+
+	var result map[string]interface{}
+	body, _ := io.ReadAll(resp.Body)
+	if err := json.Unmarshal(body, &result); err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
+// GenerateStream sends a prompt to Ollama with stream:true and calls callback for each token.
+func (oc *OllamaClient) GenerateStream(model, prompt, system string, temperature float64, maxTokens int, callback func(token string)) error {
+	reqBody := ollamaGenerateRequest{
+		Model:  model,
+		Prompt: prompt,
+		System: system,
+		Stream: true,
+		Options: map[string]interface{}{
+			"temperature":    temperature,
+			"num_predict":    maxTokens,
+			"top_p":          0.9,
+			"repeat_penalty": 1.1,
+		},
+	}
+
+	payload, err := json.Marshal(reqBody)
+	if err != nil {
+		return fmt.Errorf("marshal ollama stream request: %w", err)
+	}
+
+	req, err := http.NewRequest("POST", oc.baseURL+ollamaGeneratePath, bytes.NewReader(payload))
+	if err != nil {
+		return fmt.Errorf("create ollama stream request: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+
+	resp, err := oc.httpClient.Do(req)
+	if err != nil {
+		return fmt.Errorf("ollama stream request failed: %w", err)
+	}
+	defer resp.Body.Close()
+
+	// Read NDJSON lines: each line is a JSON object with "response" and "done" fields
+	decoder := json.NewDecoder(resp.Body)
+	for {
+		var streamResp ollamaGenerateResponse
+		if err := decoder.Decode(&streamResp); err != nil {
+			if err == io.EOF {
+				break
+			}
+			return fmt.Errorf("decode ollama stream response: %w", err)
+		}
+		if streamResp.Response != "" {
+			callback(streamResp.Response)
+		}
+		if streamResp.Done {
+			break
+		}
+	}
+	return nil
+}
+
+// Chat sends a chat-formatted request to Ollama (messages array).
+func (oc *OllamaClient) Chat(model string, messages []map[string]string, temperature float64, maxTokens int) (string, error) {
+	reqBody := map[string]interface{}{
+		"model":    model,
+		"messages": messages,
+		"stream":   false,
+		"options": map[string]interface{}{
+			"temperature":    temperature,
+			"num_predict":    maxTokens,
+			"top_p":          0.9,
+			"repeat_penalty": 1.1,
+		},
+	}
+
+	payload, err := json.Marshal(reqBody)
+	if err != nil {
+		return "", fmt.Errorf("marshal chat request: %w", err)
+	}
+
+	req, err := http.NewRequest("POST", oc.baseURL+ollamaChatPath, bytes.NewReader(payload))
+	if err != nil {
+		return "", fmt.Errorf("create chat request: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+
+	resp, err := oc.httpClient.Do(req)
+	if err != nil {
+		return "", fmt.Errorf("ollama chat failed: %w", err)
+	}
+	defer resp.Body.Close()
+
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return "", err
+	}
+
+	var chatResp struct {
+		Message struct {
+			Content string `json:"content"`
+		} `json:"message"`
+	}
+	if err := json.Unmarshal(body, &chatResp); err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(chatResp.Message.Content), nil
+}
+
+// AutoDetectOllama attempts to discover the Ollama port.
+// Returns the base URL or empty string if Ollama is not running.
+func AutoDetectOllama() string {
+	ports := []string{"11434", "11435", "11436"}
+	client := &http.Client{Timeout: 2 * time.Second}
+	for _, port := range ports {
+		url := fmt.Sprintf("http://localhost:%s/", port)
+		resp, err := client.Get(url)
+		if err == nil {
+			resp.Body.Close()
+			if resp.StatusCode == 200 {
+				return fmt.Sprintf("http://localhost:%s", port)
+			}
+		}
+	}
+	return ""
 }
 
 // ── Build prompt with emoji + personality context ──

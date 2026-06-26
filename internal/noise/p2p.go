@@ -33,7 +33,7 @@ func (sm *SessionManager) InitiateHandshake(peerStaticPubKey []byte, peerAddress
 
 	// ECDH: Initiator ephemeral × Responder static
 	var sharedSecret [32]byte
-	curve25519.ScalarMult(&initiatorEphemeralPrivate, (*[32]byte)(peerStaticPubKey), &sharedSecret)
+	curve25519.ScalarMult(&sharedSecret, &initiatorEphemeralPrivate, (*[32]byte)(peerStaticPubKey))
 
 	// 派生会话密钥
 	sendKey := deriveKey(sharedSecret[:], "sovexis-send")
@@ -90,7 +90,7 @@ func (sm *SessionManager) AcceptPeerHandshake(conn net.Conn) (*NoiseSession, err
 
 	// ECDH: Responder ephemeral × Initiator ephemeral
 	var sharedSecret1 [32]byte
-	curve25519.ScalarMult(&responderEphemeralPrivate, (*[32]byte)(initiatorEphemeralPub), &sharedSecret1)
+	curve25519.ScalarMult(&sharedSecret1, &responderEphemeralPrivate, (*[32]byte)(initiatorEphemeralPub))
 
 	// 组合 shared secret
 	sharedSecret := make([]byte, 64)

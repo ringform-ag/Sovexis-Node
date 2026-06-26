@@ -51,12 +51,10 @@
       sub.className = 'steward-sub';
       sub.id = 'steward-sub';
       var items = [
-        {k:'personality',n:'人格'},
-        {k:'language',n:'语言'},
-        {k:'learning',n:'学习与记忆'},
-        {k:'agent',n:'Agent设置'},
-        {k:'model',n:'模型'},
-        {k:'history',n:'历史版本'}
+        {k:'skills',n:'技能管理'},
+        {k:'memory',n:'记忆系统'},
+        {k:'security',n:'安全规则'},
+        {k:'perf',n:'性能调优'}
       ];
       items.forEach(function(it) {
         var el = document.createElement('button');
@@ -72,7 +70,7 @@
         sub.appendChild(el);
       });
       nav.appendChild(sub);
-      exports.renderStewardSection(curSteward || 'personality');
+      exports.renderStewardSection(curSteward || 'skills');
     } else if (sec === 'network') { c.innerHTML = await exports.renderNetwork(); exports.bindNetwork(); }
     else if (sec === 'storage') { c.innerHTML = await exports.renderStorage(); exports.bindStorage(); }
     else if (sec === 'node') { c.innerHTML = await exports.renderNode(); exports.bindNode(); }
@@ -195,638 +193,566 @@
   exports.renderStewardSection = function(k) {
     var c = document.getElementById('settings-content');
     if (!c) return;
-    if (k === 'personality') { c.innerHTML = renderPersonality(); bindPersonality(); }
-    else if (k === 'language') { c.innerHTML = renderLanguage(); bindLanguage(); }
-    else if (k === 'learning') { renderLearning(c); }
-    else if (k === 'agent') { renderAgentSettings(c); }
-    else if (k === 'model') { renderModelStg(c); }
-    else if (k === 'history') { renderStewardHistory(c); }
-    else if (k === 'about') { renderStewardAbout(c); }
+    if (k === 'skills') { renderSkillManagement(c); }
+    else if (k === 'memory') { renderMemorySystem(c); }
+    else if (k === 'security') { renderSecurityRules(c); }
+    else if (k === 'perf') { renderPerfTuning(c); }
   };
 
   /* ══════════════════════════════════════════════
-     1. Personality
+     1. Skill Management
      ══════════════════════════════════════════════ */
-  function renderPersonality() {
-    /* ── Core principles: edit/save toggle ── */
-    var h = '<div class="card">';
-    h += '<div class="card-title" style="display:flex;justify-content:space-between;align-items:center">';
-    h += '<span>核心原则</span>';
-    h += '<button class="btn btn-small btn-toggle-collapse" id="btn-toggle-principles" data-target="principles-body">编辑</button>';
-    h += '</div>';
-    h += '<div id="principles-body" style="display:none;margin-top:8px">';
-    h += '<textarea class="setting-input" id="stg-principles" placeholder="管家底线原则内容" style="width:100%;height:120px;resize:vertical"></textarea>';
-    h += '</div></div>';
-
-    /* ── Personality Narrative: edit/save toggle ── */
-    h += '<div class="card">';
-    h += '<div class="card-title" style="display:flex;justify-content:space-between;align-items:center">';
-    h += '<span>人设叙事</span>';
-    h += '<button class="btn btn-small btn-toggle-collapse" id="btn-toggle-narrative" data-target="narrative-body">编辑</button>';
-    h += '</div>';
-    h += '<div id="narrative-body" style="display:none;margin-top:8px">';
-    h += '<textarea class="setting-input" id="stg-narrative" placeholder="你的故事" style="width:100%;height:200px;resize:vertical"></textarea>';
-    h += '</div></div>';
-
-    /* ── 7 sliders ── */
-    h += '<div class="card"><div class="card-title">性格参数</div>';
-    h += sliderRow('stg-replyStyle', '回复风格', 50, '偏向简洁还是详细回复');
-    h += sliderRow('stg-emotionTemp', '情感温度', 50, '回复中情感的强烈程度');
-    h += sliderRow('stg-humorFreq', '幽默频率', 30, '在回复中使用幽默的频率');
-    h += sliderRow('stg-emojiUsage', '表情使用', 40, '回复中使用emoji或表情的频率');
-    h += sliderRow('stg-proactivity', '主动性', 60, '主动发起对话或提醒的倾向');
-    h += sliderRow('stg-thinkDepth', '思考深度', 70, '分析问题时的深入程度');
-    h += sliderRow('stg-compliance', '迎合度', 50, '回应用户偏好 vs 坚持己见的倾向');
+  function renderSkillManagement(c) {
+    var h = '<div class="card"><div class="card-title">内置工具</div>';
+    h += '<div class="text-muted" style="margin-bottom:8px">管家内置工具列表，显示风险和来源标识</div>';
+    h += '<div id="skills-builtin-list"><span class="text-muted">加载中...</span></div>';
     h += '</div>';
 
-    /* ── Save ── */
-    h += '<div style="margin-top:10px"><button class="btn btn-primary" id="btn-save-personality">保存人格配置</button></div>';
-    return h;
+    h += '<div class="card"><div class="card-title">MCP 技能安装</div>';
+    h += '<div class="text-muted" style="margin-bottom:8px">从 URL 或本地文件安装 MCP 技能</div>';
+    h += '<div class="setting-row"><span class="setting-label">URL 安装</span>';
+    h += '<input class="setting-input" id="skills-mcp-url" placeholder="https://..." style="flex:1;margin-right:8px">';
+    h += '<button class="btn btn-small btn-primary" id="btn-install-url">安装</button></div>';
+    h += '<div class="setting-row"><span class="setting-label">文件安装</span>';
+    h += '<button class="btn btn-small" id="btn-install-file">选择 .svxskill 文件</button></div>';
+    h += '</div>';
+
+    c.innerHTML = h;
+    bindSkillManagement();
   }
 
-  /* ── Language standalone ── */
-  function renderLanguage() {
-    var h = '<div class="card"><div class="card-title">语言与称呼</div>';
-    h += '<div class="setting-row"><span class="setting-label">主语言</span><select class="setting-select" id="stg-primaryLang"><option value="zh" selected>中文</option><option value="en">English</option><option value="ja">日本語</option><option value="ko">한국어</option></select></div>';
-    h += '<div class="setting-row"><span class="setting-label">副语言</span><select class="setting-select" id="stg-secondaryLang"><option value="" selected>无</option><option value="zh">中文</option><option value="en">English</option><option value="ja">日本語</option><option value="ko">한국어</option></select></div>';
-    h += '<div class="setting-row"><span class="setting-label">特殊语言</span><input class="setting-input" id="stg-specialLang" placeholder="例如：粤语、文言文"></div>';
-    h += '<div class="setting-row"><span class="setting-label">用户称呼</span><input class="setting-input" id="stg-userAddress" placeholder="你希望管家如何称呼你"></div>';
-    h += '<div class="setting-row"><span class="setting-label">管家自称</span><input class="setting-input" id="stg-stewardAddress" placeholder="管家对自己的称呼"></div>';
-    h += '</div>';
-    h += '<div style="margin-top:10px"><button class="btn btn-primary" id="btn-save-language">保存语言设置</button></div>';
-    return h;
-  }
-  function bindLanguage() {
+  function bindSkillManagement() {
+    // Load built-in tools list
     (async function() {
-      var cfg = await cb('GetStewardConfig')||{};
-      if (cfg.primaryLang) { var p = document.getElementById('stg-primaryLang'); if (p) p.value = cfg.primaryLang; }
-      if (cfg.secondaryLang) { var s = document.getElementById('stg-secondaryLang'); if (s) s.value = cfg.secondaryLang; }
-      if (cfg.specialLang) { var sp = document.getElementById('stg-specialLang'); if (sp) sp.value = cfg.specialLang; }
-      if (cfg.userAddress) { var u = document.getElementById('stg-userAddress'); if (u) u.value = cfg.userAddress; }
-      if (cfg.stewardAddress) { var st = document.getElementById('stg-stewardAddress'); if (st) st.value = cfg.stewardAddress; }
-    })();
-    var saveBtn = document.getElementById('btn-save-language');
-    if (saveBtn) saveBtn.addEventListener('click', async function() {
-      var data = {};
-      data.primaryLang = document.getElementById('stg-primaryLang').value;
-      data.secondaryLang = document.getElementById('stg-secondaryLang').value;
-      data.specialLang = document.getElementById('stg-specialLang').value;
-      data.userAddress = document.getElementById('stg-userAddress').value;
-      data.stewardAddress = document.getElementById('stg-stewardAddress').value;
-      var r = await cb('SavePersonalityConfig', data);
-      alert(r === 'ok' ? '语言设置已保存' : r);
-    });
-  }
-
-  function bindPersonality() {
-    /* edit/save toggle for principles + narrative */
-    function bindEditSave(btnId, bodyId, textareaId) {
-      var toggleBtn = document.getElementById(btnId);
-      var body = document.getElementById(bodyId);
-      if (!toggleBtn || !body) return;
-      toggleBtn.addEventListener('click', function() {
-        var expanded = body.style.display !== 'none';
-        if (expanded) {
-          // Save mode: collapse and persist
-          body.style.display = 'none';
-          toggleBtn.textContent = '编辑';
-          var ta = document.getElementById(textareaId);
-          if (ta) {
-            var data = {}; data[textareaId === 'stg-principles' ? 'principles' : 'narrative'] = ta.value;
-            cb('SavePersonalityConfig', data);
-          }
-        } else {
-          // Edit mode: expand
-          body.style.display = 'block';
-          toggleBtn.textContent = '保存';
-        }
+      var tools = await cb('GetSkillList') || [];
+      var listEl = document.getElementById('skills-builtin-list');
+      if (!listEl) return;
+      if (tools.length === 0) { listEl.innerHTML = '<span class="text-muted">暂无内置工具</span>'; return; }
+      var html = '';
+      tools.forEach(function(t) {
+        var riskBadge = '';
+        var riskColor = '#4caf50';
+        if (t.permission_level === 'require_confirmation') { riskBadge = '需确认'; riskColor = '#ff9800'; }
+        else if (t.permission_level === 'forbidden') { riskBadge = '高风险'; riskColor = '#f44336'; }
+        else { riskBadge = '安全'; }
+        var sourceBadge = (t.execTarget || 'BUILTIN');
+        html += '<div class="setting-row" style="align-items:center">';
+        html += '<div style="flex:1"><span style="font-weight:600">' + esc(t.display_name || t.name) + '</span>';
+        html += '<span class="badge" style="background:' + riskColor + ';color:#fff;margin-left:6px;font-size:10px;padding:1px 6px;border-radius:3px">' + esc(riskBadge) + '</span>';
+        html += '<span class="badge badge-system" style="margin-left:4px">' + esc(sourceBadge) + '</span>';
+        html += '<br><span class="text-muted" style="font-size:11px">' + esc(t.description || '') + '</span></div></div>';
       });
-    }
-    bindEditSave('btn-toggle-principles', 'principles-body', 'stg-principles');
-    bindEditSave('btn-toggle-narrative', 'narrative-body', 'stg-narrative');
-    /* Slider value sync */
-    ['stg-replyStyle','stg-emotionTemp','stg-humorFreq','stg-emojiUsage','stg-proactivity','stg-thinkDepth','stg-compliance'].forEach(function(id) {
-      var s = document.getElementById(id), v = document.getElementById(id+'-val');
-      if (s && v) s.addEventListener('input', function() { v.textContent = s.value; });
-    });
-    /* Load existing config */
-    (async function() {
-      var cfg = await cb('GetStewardConfig')||{};
-      var principles = document.getElementById('stg-principles');
-      if (principles && cfg.principles) principles.value = cfg.principles;
-      var narrative = document.getElementById('stg-narrative');
-      if (narrative && cfg.narrative) narrative.value = cfg.narrative;
-      var replyStyle = document.getElementById('stg-replyStyle');
-      if (replyStyle && cfg.replyStyle !== undefined) { replyStyle.value = cfg.replyStyle; var rv = document.getElementById('stg-replyStyle-val'); if (rv) rv.textContent = cfg.replyStyle; }
-      var emotionTemp = document.getElementById('stg-emotionTemp');
-      if (emotionTemp && cfg.emotionTemp !== undefined) { emotionTemp.value = cfg.emotionTemp; var ev = document.getElementById('stg-emotionTemp-val'); if (ev) ev.textContent = cfg.emotionTemp; }
-      var humorFreq = document.getElementById('stg-humorFreq');
-      if (humorFreq && cfg.humorFreq !== undefined) { humorFreq.value = cfg.humorFreq; var hv = document.getElementById('stg-humorFreq-val'); if (hv) hv.textContent = cfg.humorFreq; }
-      var emojiUsage = document.getElementById('stg-emojiUsage');
-      if (emojiUsage && cfg.emojiUsage !== undefined) { emojiUsage.value = cfg.emojiUsage; var uv = document.getElementById('stg-emojiUsage-val'); if (uv) uv.textContent = cfg.emojiUsage; }
-      var proactivity = document.getElementById('stg-proactivity');
-      if (proactivity && cfg.proactivity !== undefined) { proactivity.value = cfg.proactivity; var pv = document.getElementById('stg-proactivity-val'); if (pv) pv.textContent = cfg.proactivity; }
-      var thinkDepth = document.getElementById('stg-thinkDepth');
-      if (thinkDepth && cfg.thinkDepth !== undefined) { thinkDepth.value = cfg.thinkDepth; var tv = document.getElementById('stg-thinkDepth-val'); if (tv) tv.textContent = cfg.thinkDepth; }
-      var compliance = document.getElementById('stg-compliance');
-      if (compliance && cfg.compliance !== undefined) { compliance.value = cfg.compliance; var cv = document.getElementById('stg-compliance-val'); if (cv) cv.textContent = cfg.compliance; }
+      listEl.innerHTML = html;
     })();
-    /* Save */
-    var saveBtn = document.getElementById('btn-save-personality');
-    if (saveBtn) saveBtn.addEventListener('click', async function() {
-      var data = {
-        principles: document.getElementById('stg-principles')?.value||'',
-        narrative: document.getElementById('stg-narrative')?.value||'',
-        replyStyle: parseInt(document.getElementById('stg-replyStyle')?.value||50),
-        emotionTemp: parseInt(document.getElementById('stg-emotionTemp')?.value||50),
-        humorFreq: parseInt(document.getElementById('stg-humorFreq')?.value||30),
-        emojiUsage: parseInt(document.getElementById('stg-emojiUsage')?.value||40),
-        proactivity: parseInt(document.getElementById('stg-proactivity')?.value||60),
-        thinkDepth: parseInt(document.getElementById('stg-thinkDepth')?.value||70),
-        compliance: parseInt(document.getElementById('stg-compliance')?.value||50)
-      };
-      await cb('SavePersonalityConfig', data);
-      alert('人格配置已保存');
+
+    var urlBtn = document.getElementById('btn-install-url');
+    if (urlBtn) urlBtn.addEventListener('click', async function() {
+      var urlInput = document.getElementById('skills-mcp-url');
+      var url = (urlInput?.value || '').trim();
+      if (!url) { alert('请输入有效的 URL'); return; }
+      var r = await cb('InstallSkillByURL', url);
+      alert(r && r.message ? r.message : '安装请求已提交');
     });
-  }
 
-  /* ══════════════════════════════════════════════
-     2. Tools & Skills
-     ══════════════════════════════════════════════ */
-  var BUILTIN_TOOLS = [
-    {id:'file-manager', name:'文件管理', desc:'浏览与管理本地文件系统'},
-    {id:'web-search', name:'网页搜索', desc:'搜索互联网信息'},
-    {id:'code-exec', name:'代码执行', desc:'在沙箱中执行代码片段'},
-    {id:'note-taker', name:'笔记工具', desc:'记录和检索笔记'},
-    {id:'calendar', name:'日历管理', desc:'管理日程与提醒'},
-    {id:'translator', name:'翻译工具', desc:'多语言实时翻译'}
-  ];
-
-  function renderToolsStg() {
-    var h = '<div class="card">';
-    h += '<div class="card-title" style="display:flex;justify-content:space-between;align-items:center">';
-    h += '<span>工具与技能</span>';
-    h += '<button class="btn btn-primary btn-small" id="btn-add-skill">+ 添加技能</button>';
-    h += '</div>';
-
-    BUILTIN_TOOLS.forEach(function(tool) {
-      h += '<div class="setting-row" style="align-items:center">';
-      h += '<div style="flex:1"><span>' + tool.name + '</span><span class="badge badge-system">系统内置</span><br><span class="text-muted" style="font-size:12px">' + tool.desc + '</span></div>';
-      h += '<div style="display:flex;align-items:center;gap:8px">';
-      h += '<button class="toggle on" id="toggle-' + tool.id + '"></button>';
-      h += '<select class="setting-select" id="perm-' + tool.id + '" style="width:100px">';
-      h += '<option value="always" selected>始终允许</option>';
-      h += '<option value="ask">每次询问</option>';
-      h += '<option value="never">禁止</option>';
-      h += '</select>';
-      h += '<button class="btn btn-small btn-danger" id="uninstall-' + tool.id + '" disabled>卸载</button>';
-      h += '</div></div>';
-    });
-    h += '</div>';
-    return h;
-  }
-
-  function bindToolsStg() {
-    BUILTIN_TOOLS.forEach(function(tool) {
-      var toggleEl = document.getElementById('toggle-' + tool.id);
-      if (toggleEl) toggleEl.addEventListener('click', function() { this.classList.toggle('on'); });
-    });
-    var addBtn = document.getElementById('btn-add-skill');
-    if (addBtn) addBtn.addEventListener('click', async function() {
-      var file = await cb('OpenFileDialog', '选择技能文件', '*.svxskill;*.zip');
+    var fileBtn = document.getElementById('btn-install-file');
+    if (fileBtn) fileBtn.addEventListener('click', async function() {
+      var file = await cb('OpenFileDialog', '选择 MCP 技能文件', '*.svxskill;*.zip');
       if (file) {
-        var ext = file.split('.').pop().toLowerCase();
-        if (ext === 'svxskill' || ext === 'zip') {
-          alert('技能包解析待后续版本支持');
-        } else {
-          alert('不支持的文件格式，请选择 .svxskill 或 .zip 文件');
-        }
+        var r = await cb('InstallSkillByFile', file);
+        alert(r && r.message ? r.message : '安装请求已提交');
       }
     });
   }
 
   /* ══════════════════════════════════════════════
-     3. Learning & Memory
+     3. Memory System
      ══════════════════════════════════════════════ */
-
-  var SCENE_CATEGORIES = [
-    '通用对话','代码编程','数据分析','文档写作','创意设计','翻译校对',
-    '数学推理','逻辑判断','阅读总结','知识问答','角色扮演','头脑风暴',
-    '项目管理','日程规划','邮件处理','会议纪要','合同审查','法律咨询',
-    '医疗健康','金融理财','教育学习','游戏娱乐','旅行规划','餐饮推荐',
-    '家居生活','运动健身','心理疏导','社交建议','求职面试','演讲培训',
-    '安全隐私','硬件操作','网络诊断','系统运维'
-  ];
-
-  async function renderLearning(c) {
-    var stats = await cb('GetLearningStats')||{};
-    var memCfg = await cb('GetMemoryConfig')||{};
-    var embInfo = await cb('GetEmbeddingModel')||{};
-
+  function renderMemorySystem(c) {
     var h = '';
 
-    /* ── Learning stats ── */
-    h += '<div class="card"><div class="card-title">学习状态</div>';
-    h += '<div class="setting-row"><span class="setting-label">距离指数</span><span>' + (stats.distanceScore||5000) + ' (' + (stats.distanceLevel||'普通') + ')</span></div>';
-    h += '<div class="setting-row"><span class="setting-label">场景准确率</span><span>' + ((stats.sceneAccuracy||0)*100).toFixed(0) + '%</span></div>';
-    h += '<div class="setting-row"><span class="setting-label">反馈统计</span><span>' + (stats.feedbackTotal||0) + ' 条 (' + (stats.feedbackPositive||0) + ' 正 / ' + (stats.feedbackNegative||0) + ' 负)</span></div>';
+    // 管家AI蓝图 §5.1：嵌入模型是记忆系统的强制依赖
+    h += '<div class="card" style="border:1px solid var(--warning);background:var(--warning-light)">';
+    h += '<div class="card-title" style="color:var(--warning-dark)">⚠ 嵌入模型是记忆系统的强制依赖</div>';
+    h += '<div class="card-sub" style="font-size:11px">嵌入模型是记忆系统的强制依赖。未加载嵌入模型时，记忆系统不启动，管家将直接告知用户无法使用记忆功能。以下两个模型为内置模型，无需额外下载。</div>';
+    h += '<div class="setting-row" style="margin-top:8px"><span class="setting-label">嵌入模型</span>';
+    h += '<select class="setting-select" id="mem-embed-model"><option value="">未加载</option><option value="bge-small-zh">BGE-small-zh · 内置</option><option value="all-MiniLM-L6-v2">all-MiniLM-L6-v2 · 内置</option><option value="custom">自定义模型</option></select></div>';
+    h += '<div class="text-muted" style="font-size:10px;margin-top:6px;color:var(--text-hint)">推荐使用 nomic-embed-text。请通过 Ollama (<code>ollama pull nomic-embed-text</code>) 或手动下载后放入模型目录。切换嵌入模型将清空所有记忆向量。</div>';
     h += '</div>';
 
-    /* ── Scene auto-questioning ── */
-    h += '<div class="card"><div class="card-title">自动追问</div>';
-    h += '<div class="text-muted" style="margin-bottom:8px">管家在对话结束后自动追问场景分类，帮助提升记忆准确率。每小时最多追问一次。</div>';
-    h += '<div class="setting-row"><span class="setting-label">自动追问开关</span>';
-    h += '<button class="toggle on" id="lrn-auto-question"></button></div>';
+    h += '<div class="card"><div class="card-title">存储配额</div>';
+    h += '<div class="setting-row"><span class="setting-label">配额大小 (GB)</span>';
+    h += '<div style="display:flex;align-items:center;gap:8px">';
+    h += '<input type="range" id="mem-quota-slider" min="1" max="500" value="100" style="width:200px">';
+    h += '<input class="setting-input" id="mem-quota-val" type="number" value="100" style="width:70px" min="1" max="500"></div></div>';
+    h += '<div class="setting-row"><span class="setting-label">手动管理</span>';
+    h += '<button class="btn btn-small" id="mem-rebuild">重建索引</button>';
+    h += '<button class="btn btn-small btn-danger" id="mem-clear" style="margin-left:8px">清除记忆</button></div>';
     h += '</div>';
 
-    /* ── Memory config ── */
-    h += '<div class="card"><div class="card-title">记忆设置</div>';
-    h += '<div class="setting-row"><span class="setting-label">空间分配 (GB)</span>';
-    h += '<div style="display:flex;align-items:center;gap:8px"><input type="range" id="lrn-quota" min="1" max="500" value="' + (memCfg.storage_quota_gb||100) + '" style="width:160px"><span id="lrn-quota-val">' + (memCfg.storage_quota_gb||100) + '</span></div></div>';
-    h += '<div class="setting-row"><span class="setting-label">检索范围</span><select class="setting-select" id="lrn-range"><option value="7d"' + (memCfg.retrieval_range==='7d'?' selected':'') + '>7天</option><option value="30d"' + (memCfg.retrieval_range!=='7d'&&memCfg.retrieval_range!=='90d'?' selected':'') + '>30天</option><option value="90d"' + (memCfg.retrieval_range==='90d'?' selected':'') + '>90天</option></select></div>';
-    h += '<div class="setting-row"><span class="setting-label">检索深度</span>';
-    h += '<div style="display:flex;align-items:center;gap:8px"><input type="range" id="lrn-retrieval-depth" min="1" max="10" value="' + (memCfg.retrieval_depth||5) + '" style="width:160px"><span id="lrn-retrieval-depth-val">' + (memCfg.retrieval_depth||5) + '</span></div></div>';
-    /* Weight sliders */
-    h += '<div class="card-sub" style="margin-top:8px">记忆权重</div>';
-    h += sliderRow('lrn-w-short', '短期记忆权重', memCfg.weight_short||50);
-    h += sliderRow('lrn-w-important', '重要记忆权重', memCfg.weight_important||80);
-    h += sliderRow('lrn-w-history', '历史记忆权重', memCfg.weight_history||30);
+    h += '<div class="card"><div class="card-title">主动澄清</div>';
+    h += '<div class="setting-row"><span class="setting-label">自动追问</span>';
+    h += '<button class="toggle on" id="mem-auto-question"></button></div>';
     h += '</div>';
 
-    /* ── Scene categories ── */
-    h += '<div class="card"><div class="card-title">场景分类</div>';
-    h += '<div style="display:grid;grid-template-columns:repeat(4,1fr);gap:4px;margin-top:8px">';
-    var activeScenes = memCfg.activeScenes || [];
-    SCENE_CATEGORIES.forEach(function(sc, i) {
-      var checked = activeScenes.indexOf(sc) !== -1 || activeScenes.length === 0;
-      h += '<label style="display:flex;align-items:center;gap:4px;font-size:13px;cursor:pointer;padding:2px 0">';
-      h += '<input type="checkbox" class="lrn-scene-cb" value="' + sc + '"' + (checked?' checked':'') + '>';
-      h += '<span>' + sc + '</span></label>';
-    });
-    h += '</div></div>';
-
-    /* ── Embedding model ── */
-    h += '<div class="card"><div class="card-title">嵌入模型</div>';
-    h += '<div class="setting-row"><span class="setting-label">当前模型</span><span>' + (embInfo.modelName||'未配置') + '</span></div>';
-    h += '<div style="display:flex;gap:8px;margin-top:8px">';
-    h += '<button class="btn btn-small" id="lrn-switch-emb">切换模型</button>';
-    h += '<button class="btn btn-small btn-warning" id="lrn-rebuild-index">重建索引</button>';
-    h += '</div></div>';
-
-    /* ── Data management ── */
-    h += '<div class="card"><div class="card-title">数据管理</div>';
-    h += '<div style="display:flex;gap:8px;flex-wrap:wrap">';
-    h += '<button class="btn btn-small" id="lrn-compress">压缩数据</button>';
-    h += '<button class="btn btn-small btn-danger" id="lrn-clear">清除所有记忆</button>';
-    h += '<button class="btn btn-small btn-danger" id="lrn-reset">重置学习状态</button>';
-    h += '</div></div>';
-
-    /* ── Partner package ── */
-    h += '<div class="card"><div class="card-title">伴侣包</div>';
-    h += '<div style="display:flex;gap:8px">';
-    h += '<button class="btn btn-primary" id="lrn-export-pkg">导出伴侣包</button>';
-    h += '<button class="btn btn-small" id="lrn-import-pkg">导入伴侣包</button>';
-    h += '</div></div>';
+    h += '<div class="card"><div class="card-title">导入/导出</div>';
+    h += '<div class="setting-row" style="gap:8px">';
+    h += '<button class="btn btn-primary" id="mem-export">导出记忆 (.svxmem)</button>';
+    h += '<button class="btn btn-small" id="mem-import">导入记忆 (.svxmem)</button></div>';
+    h += '</div>';
 
     c.innerHTML = h;
-    bindLearning(memCfg);
+    bindMemorySystem();
   }
 
-  function bindLearning(memCfg) {
-    /* Quota slider */
-    var qs = document.getElementById('lrn-quota'), qv = document.getElementById('lrn-quota-val');
-    if (qs) qs.addEventListener('input', function() { if (qv) qv.textContent = qs.value; });
-    /* Retrieval depth slider */
-    var rds = document.getElementById('lrn-retrieval-depth'), rdv = document.getElementById('lrn-retrieval-depth-val');
-    if (rds) rds.addEventListener('input', function() { if (rdv) rdv.textContent = rds.value; });
-    /* Auto-questioning toggle */
-    var qToggle = document.getElementById('lrn-auto-question');
-    if (qToggle) qToggle.addEventListener('click', function() {
+  function bindMemorySystem() {
+    var qs = document.getElementById('mem-quota-slider'), qv = document.getElementById('mem-quota-val');
+    if (qs && qv) {
+      qs.addEventListener('input', function() { qv.value = qs.value; });
+      qv.addEventListener('input', function() { qs.value = qv.value; });
+    }
+
+    var autoQ = document.getElementById('mem-auto-question');
+    if (autoQ) autoQ.addEventListener('click', function() {
       this.classList.toggle('on');
       cb('SaveSceneQuestioning', this.classList.contains('on'));
     });
-    /* Weight sliders */
-    ['lrn-w-short','lrn-w-important','lrn-w-history'].forEach(function(id) {
-      var s = document.getElementById(id), v = document.getElementById(id+'-val');
-      if (s && v) s.addEventListener('input', function() { v.textContent = s.value; });
-    });
-    /* Save memory config */
-    var saveMem = document.createElement('button');
-    saveMem.className = 'btn btn-primary';
-    saveMem.textContent = '保存记忆设置';
-    saveMem.style.marginTop = '10px';
-    saveMem.addEventListener('click', async function() {
-      var scenes = [];
-      document.querySelectorAll('.lrn-scene-cb:checked').forEach(function(cb) { scenes.push(cb.value); });
-      var data = {
-        storage_quota_gb: parseInt(document.getElementById('lrn-quota')?.value||100),
-        retrieval_range: document.getElementById('lrn-range')?.value||'30d',
-        retrieval_depth: parseInt(document.getElementById('lrn-retrieval-depth')?.value||5),
-        weight_short: parseInt(document.getElementById('lrn-w-short')?.value||50),
-        weight_important: parseInt(document.getElementById('lrn-w-important')?.value||80),
-        weight_history: parseInt(document.getElementById('lrn-w-history')?.value||30),
-        activeScenes: scenes
-      };
-      await cb('SaveMemoryConfig', data);
-      alert('记忆设置已保存');
-    });
-    /* Find the last card and append save button */
-    var cards = document.querySelectorAll('#settings-content .card');
-    var lastCard = cards[cards.length - 1];
-    if (lastCard) lastCard.appendChild(saveMem);
 
-    /* Embedding buttons */
-    var switchBtn = document.getElementById('lrn-switch-emb');
-    if (switchBtn) switchBtn.addEventListener('click', async function() {
-      var model = await cb('OpenFileDialog', '选择嵌入模型文件', '*.gguf;*.bin;*.pt;*.onnx');
-      if (model) { await cb('SwitchEmbeddingModel', model); alert('嵌入模型已切换，正在重新索引...'); }
-    });
-    var rebuildBtn = document.getElementById('lrn-rebuild-index');
+    var rebuildBtn = document.getElementById('mem-rebuild');
     if (rebuildBtn) rebuildBtn.addEventListener('click', async function() {
       if (!confirm('重建索引将清除现有向量索引并重新构建。确定继续？')) return;
       await cb('RebuildMemoryIndex');
       alert('索引重建任务已启动');
     });
-    /* Data management */
-    var compressBtn = document.getElementById('lrn-compress');
-    if (compressBtn) {
-      compressBtn.setAttribute('disabled', 'true');
-      compressBtn.style.opacity = '0.5';
-      compressBtn.style.cursor = 'not-allowed';
-      compressBtn.textContent = '敬请期待';
-      compressBtn.addEventListener('click', function(e) { e.preventDefault(); });
-    }
-    var clearBtn = document.getElementById('lrn-clear');
+
+    var clearBtn = document.getElementById('mem-clear');
     if (clearBtn) clearBtn.addEventListener('click', async function() {
-      if (confirm('确定要清除所有记忆数据？此操作不可撤销。')) { await cb('ResetLearning'); alert('已清除'); }
+      if (!confirm('确定要清除所有记忆数据？此操作不可撤销。')) return;
+      await cb('ResetLearning');
+      alert('已清除');
     });
-    var resetBtn = document.getElementById('lrn-reset');
-    if (resetBtn) resetBtn.addEventListener('click', async function() {
-      if (confirm('确定要重置全部学习状态？这将清除所有学习进度、反馈记录和场景适应数据。此操作不可撤销。')) { await cb('ResetLearningState'); alert('已重置'); }
-    });
-    /* Partner package */
-    var exportBtn = document.getElementById('lrn-export-pkg');
+
+    var exportBtn = document.getElementById('mem-export');
     if (exportBtn) exportBtn.addEventListener('click', async function() {
-      var path = await cb('ExportStewardPackage');
-      if (path) alert('伴侣包已导出到：' + path);
+      var pwd = prompt('请输入导出密码（用于加密记忆包）：');
+      if (!pwd) return;
+      var r = await cb('ExportMemories', pwd);
+      if (r && r.ok) alert('记忆已导出到：' + r.path + ' (' + (r.size || 0) + ' 字节)');
+      else alert('导出失败：' + ((r && r.error) || '未知错误'));
     });
-    var importBtn = document.getElementById('lrn-import-pkg');
+
+    var importBtn = document.getElementById('mem-import');
     if (importBtn) importBtn.addEventListener('click', async function() {
-      if (!confirm('导入伴侣包将覆盖当前配置和记忆数据，确定继续？')) return;
-      var r = await cb('ImportStewardPackage');
-      if (r) alert(r);
+      var file = await cb('OpenFileDialog', '选择记忆文件', '*.svxmem');
+      if (!file) return;
+      var pwd = prompt('请输入导出时的密码：');
+      if (!pwd) return;
+      var r = await cb('ImportMemories', file, pwd);
+      if (r && r.ok) alert('导入成功，共 ' + (r.count || 0) + ' 条记忆');
+      else alert('导入失败：' + ((r && r.error) || '未知错误'));
     });
+
+    // Load current config
+    (async function() {
+      var memCfg = await cb('GetMemoryConfig') || {};
+      var qsEl = document.getElementById('mem-quota-slider');
+      var qvEl = document.getElementById('mem-quota-val');
+      if (qsEl && qvEl && memCfg.storage_quota_gb) {
+        qsEl.value = memCfg.storage_quota_gb;
+        qvEl.value = memCfg.storage_quota_gb;
+      }
+      var autoQEl = document.getElementById('mem-auto-question');
+      if (autoQEl && memCfg.auto_ask_enabled !== undefined) {
+        if (memCfg.auto_ask_enabled) autoQEl.classList.add('on');
+        else autoQEl.classList.remove('on');
+      }
+    })();
   }
 
   /* ══════════════════════════════════════════════
-     3.5 Agent Settings
+     4. Security Rules
      ══════════════════════════════════════════════ */
-  function renderAgentSettings(c) {
-    var h = '';
-    h += '<div class="card"><div class="card-title">Agent 工作流设置</div>';
-    h += '<div class="text-muted" style="margin-bottom:12px">控制管家如何处理复合任务。开启后，管家可自主拆解和执行多步骤任务。</div>';
+  var CONST_RULES = [
+    {id:'R01', title:'身份不可伪造', desc:'节点DID由ed25519密钥对唯一生成，任何第三方无法冒充节点身份。绑定关系经过Noise协议双向认证。'},
+    {id:'R02', title:'数据主权归用户', desc:'所有个人数据加密存储于本地设备，上传至公共存储的数据需用户显式授权。用户可随时导出或删除全部数据。'},
+    {id:'R03', title:'操作需可审计', desc:'所有节点操作记录于防篡改日志中。关键操作（支付、合约签署、绑定变更）需用户确认后方可执行。'},
+    {id:'R04', title:'记忆不可越权', desc:'不同会话的记忆严格隔离。远程节点无法读取本地会话记忆。记忆导出需密码认证。'},
+    {id:'R05', title:'通信端到端加密', desc:'节点间通信使用Noise IK握手协议建立端到端加密通道，前向安全性由临时密钥轮换保证。'},
+    {id:'R06', title:'模型推理本地化', desc:'推理模型在本地运行，用户对话数据不离开设备。远程API调用仅在使用联网搜索时触发。'}
+  ];
 
-    // Auto-execute toggle
-    h += '<div class="setting-row"><span class="setting-label">自主执行</span>';
-    h += '<button class="toggle" id="stg-agent-auto"></button></div>';
+  function renderSecurityRules(c) {
+    var h = '<div class="card"><div class="card-title">安全规则</div>';
+    h += '<div class="text-muted" style="margin-bottom:12px">以下为管家遵守的 CONST 安全规则，所有操作均受这些规则约束。</div>';
 
-    // Confirm types
-    h += '<div class="card-sub" style="margin-top:8px">需要确认的任务类型</div>';
-    var confirmTypes = ['payment', 'contract', 'binding', 'config'];
-    var confirmLabels = {payment:'支付操作', contract:'合约签署', binding:'绑定修改', config:'配置修改'};
-    confirmTypes.forEach(function(ct) {
-      h += '<label style="display:flex;align-items:center;gap:6px;padding:3px 0;font-size:13px;cursor:pointer">';
-      h += '<input type="checkbox" class="stg-agent-confirm" value="' + ct + '" checked>';
-      h += '<span>' + (confirmLabels[ct] || ct) + '</span></label>';
+    CONST_RULES.forEach(function(rule) {
+      h += '<div class="setting-row" style="flex-direction:column;align-items:flex-start;padding:10px 12px;margin-bottom:6px;background:var(--bg-panel);border-radius:8px">';
+      h += '<div style="font-weight:600;font-size:13px;margin-bottom:4px">';
+      h += '<span style="color:var(--grn);margin-right:6px">' + esc(rule.id) + '</span>';
+      h += '<span>' + esc(rule.title) + '</span></div>';
+      h += '<div style="font-size:12px;color:var(--text-hint);line-height:1.5">' + esc(rule.desc) + '</div></div>';
     });
-
-    // Timeout
-    h += '<div class="setting-row"><span class="setting-label">任务超时（分钟）</span>';
-    h += '<input class="setting-input" id="stg-agent-timeout" type="number" value="30" style="width:80px"></div>';
-
-    // Max concurrent
-    h += '<div class="setting-row"><span class="setting-label">最大并发任务数</span>';
-    h += '<input class="setting-input" id="stg-agent-maxconc" type="number" value="1" min="1" max="5" style="width:80px"></div>';
 
     h += '</div>';
-
-    // Task history
-    h += '<div class="card"><div class="card-title">任务历史（最近10个）</div>';
-    h += '<div id="stg-agent-history" class="text-muted">暂无任务记录</div></div>';
-
-    h += '<div style="margin-top:10px"><button class="btn btn-primary" id="btn-save-agent">保存Agent设置</button></div>';
     c.innerHTML = h;
-    bindAgentSettings();
   }
 
-  function bindAgentSettings() {
-    var autoEl = document.getElementById('stg-agent-auto');
-    if (autoEl) autoEl.addEventListener('click', function() { this.classList.toggle('on'); });
-
-    var saveBtn = document.getElementById('btn-save-agent');
-    if (saveBtn) saveBtn.addEventListener('click', async function() {
-      var auto = document.getElementById('stg-agent-auto').classList.contains('on');
-      var types = [];
-      document.querySelectorAll('.stg-agent-confirm:checked').forEach(function(cb) { types.push(cb.value); });
-      var timeout = parseInt(document.getElementById('stg-agent-timeout').value || 30);
-      var maxc = parseInt(document.getElementById('stg-agent-maxconc').value || 1);
-      await cb('SaveAgentConfig', {autoExecute:auto, confirmTypes:types, timeoutMin:timeout, maxConcurrent:maxc});
-      alert('Agent设置已保存');
-    });
+  function esc(s) {
+    if (!s) return '';
+    return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
   }
 
   /* ══════════════════════════════════════════════
-     4. Model
+     5. Performance Tuning
      ══════════════════════════════════════════════ */
-  async function renderModelStg(c) {
-    var modelInfo = await cb('GetModelInfo')||{};
-    var modelCfg = await cb('GetModelConfig')||{};
+  var perfState = { expertOpen: false };
+
+  async function renderPerfTuning(c) {
+    var hw = await cb('GetHardwareInfo') || {};
+    var mi = await cb('GetModelInfo') || {};
+    var savedCfg = await cb('GetPerformanceConfig') || {};
+    var vramTotal = hw.vramTotalMB || 0;
+    var cpuCores = hw.cpuCores || 4;
+    var isMoE = (mi.numExperts || 0) > 0;
+
+    // Defaults
+    var gpuLayers = savedCfg.gpuLayers || (vramTotal >= 24000 ? 40 : vramTotal >= 16000 ? 25 : vramTotal >= 8000 ? 15 : 5);
+    var moeCpuOffload = savedCfg.moeCpuOffload || 20;
+    var contextTokens = savedCfg.contextTokens || 32768;
+    var flashAttn = savedCfg.flashAttention !== false;
+    var kvQuant = savedCfg.kvCacheQuant || 'Q8_0';
+    var keepInMem = savedCfg.keepInMemory || false;
+    var perfPref = savedCfg.perfPreference || 'balanced';
 
     var h = '';
 
-    /* ── Model file selector ── */
-    h += '<div class="card"><div class="card-title">模型文件</div>';
+    // ── Model Card ──
+    h += '<div class="card"><div class="card-title">模型</div>';
+    h += '<div id="model-status-bar" style="margin-bottom:8px;display:none;align-items:center;gap:6px">';
+    h += '<span class="spinner" style="width:14px;height:14px;border:2px solid var(--border);border-top-color:var(--primary);border-radius:50%;animation:spin 0.6s linear infinite;display:none" id="model-spinner"></span>';
+    h += '<span id="model-status-text" style="font-size:11px"></span></div>';
+    h += '<div class="setting-row"><span class="setting-label">已加载模型</span>';
+    h += '<span id="perf-model-name" style="font-size:12px">' + (mi.name || '未加载') + '</span>' + (mi.parameters ? ' <span style="font-size:10px;color:var(--text-hint)">· ' + mi.parameters + '</span>' : '') + '</div>';
+    h += '<div class="setting-row"><span class="setting-label"></span>';
+    h += '<button class="btn btn-primary btn-small" id="perf-load-model" style="font-size:11px">加载模型</button>';
+    h += '<button class="btn btn-small" id="perf-unload-model" style="font-size:11px;margin-left:4px">卸载</button></div>';
+    if (mi.name) {
+      h += '<div class="setting-row"><span class="setting-label">参数量</span><span>' + (mi.parameters || '--') + '</span></div>';
+      h += '<div class="setting-row"><span class="setting-label">量化等级</span><span>' + (mi.quantization || 'FP16') + '</span></div>';
+      h += '<div class="setting-row"><span class="setting-label">总层数</span><span>' + (mi.numLayers || '--') + '</span></div>';
+      if (isMoE) { h += '<div class="setting-row"><span class="setting-label">MoE 专家数</span><span>' + mi.numExperts + '</span></div>'; }
+      h += '<div class="setting-row"><span class="setting-label">原生上下文</span><span>' + (mi.contextLength || '--') + ' token</span></div>';
+    }
+    // Multimodal parts — alongside model since they're loaded together
+    h += '<div class="setting-row" style="margin-top:8px"><span class="setting-label">多模态</span>';
+    h += '<button class="toggle" id="perf-multimodal"></button>';
+    h += '<button class="btn btn-small" id="perf-mmproj" style="margin-left:8px;font-size:10px">未选择 mmproj</button></div>';
+    h += '</div>';
+
+    // ── Performance Preference ──
+    h += '<div class="card"><div class="card-title">性能偏好</div>';
     h += '<div class="setting-row">';
-    h += '<span class="setting-label">GGUF 模型</span>';
-    h += '<button class="btn btn-small" id="mdl-load-file">选择模型文件</button>';
-    h += '</div>';
-    var fname = (modelInfo.filePath||'').split(/[\\/]/).pop();
-    h += '<div class="setting-row"><span class="setting-label">当前文件</span><span class="text-muted">' + (fname||'未加载') + '</span></div>';
-    h += '</div>';
-
-    /* ── Model status ── */
-    h += '<div class="card"><div class="card-title">模型状态</div>';
-    h += '<div class="setting-row"><span class="setting-label">名称</span><span>' + (modelInfo.modelName||'--') + '</span></div>';
-    h += '<div class="setting-row"><span class="setting-label">参数量</span><span>' + (modelInfo.paramSize||'--') + '</span></div>';
-    h += '<div class="setting-row"><span class="setting-label">量化等级</span><span>' + (modelInfo.quantLevel||'--') + '</span></div>';
-    h += '<div class="setting-row"><span class="setting-label">状态</span><span>' + (modelInfo.loaded ? '<span style="color:var(--positive)">已加载</span>' : '<span style="color:var(--muted)">未加载</span>') + '</span></div>';
-    h += '</div>';
-
-    /* ── Inference params ── */
-    h += '<div class="card"><div class="card-title">推理参数</div>';
-    h += '<div class="setting-row"><span class="setting-label">Temperature</span>';
-    h += '<div style="display:flex;align-items:center;gap:8px"><input type="range" id="mdl-temperature" min="0" max="200" step="1" value="' + ((modelCfg.temperature||0.7)*100) + '" style="width:160px"><span id="mdl-temperature-val">' + ((modelCfg.temperature||0.7).toFixed(2)) + '</span></div></div>';
-    h += '<div class="setting-row"><span class="setting-label">Max Tokens</span><input class="setting-input" id="mdl-maxTokens" type="number" value="' + (modelCfg.maxTokens||2048) + '" style="width:100px"></div>';
-    h += '<div class="setting-row"><span class="setting-label">Context Window</span><input class="setting-input" id="mdl-contextWindow" type="number" value="' + (modelCfg.contextWindow||4096) + '" style="width:100px"></div>';
-    h += '<div class="setting-row"><span class="setting-label">Batch Size</span><input class="setting-input" id="mdl-batchSize" type="number" value="' + (modelCfg.batchSize||512) + '" style="width:100px"></div>';
-    h += '<div class="setting-row"><span class="setting-label">CPU Threads</span><input class="setting-input" id="mdl-threads" type="number" value="' + (modelCfg.threads||4) + '" style="width:100px"></div>';
-    h += '<div class="setting-row"><span class="setting-label">流式输出</span><button class="toggle' + (modelCfg.stream!==false?' on':'') + '" id="mdl-stream"></button></div>';
-    h += '<div class="setting-row"><span class="setting-label">GPU 后端</span><select class="setting-select" id="mdl-gpu-backend">';
-    h += '<option value="cpu"' + (modelCfg.gpuBackend==='cpu'||!modelCfg.gpuBackend?' selected':'') + '>CPU</option>';
-    h += '<option value="vulkan"' + (modelCfg.gpuBackend==='vulkan'?' selected':'') + '>Vulkan</option>';
-    h += '<option value="rocm"' + (modelCfg.gpuBackend==='rocm'?' selected':'') + '>ROCm</option>';
-    h += '</select></div>';
-    h += '</div>';
-
-    /* ── Save ── */
-    h += '<div style="margin-top:10px"><button class="btn btn-primary" id="btn-save-model">保存模型配置</button></div>';
-
-    c.innerHTML = h;
-    bindModelStg();
-  }
-
-  function bindModelStg() {
-    /* Temperature slider */
-    var tSlider = document.getElementById('mdl-temperature'), tVal = document.getElementById('mdl-temperature-val');
-    if (tSlider) tSlider.addEventListener('input', function() {
-      if (tVal) tVal.textContent = (parseInt(tSlider.value)/100).toFixed(2);
-    });
-    /* Stream toggle */
-    var streamBtn = document.getElementById('mdl-stream');
-    if (streamBtn) streamBtn.addEventListener('click', function() { this.classList.toggle('on'); });
-    /* Load model file */
-    var loadBtn = document.getElementById('mdl-load-file');
-    if (loadBtn) loadBtn.addEventListener('click', async function() {
-      var file = await cb('OpenFileDialog', '选择GGUF模型', '*.gguf');
-      if (file) { await cb('LoadModelFile'); alert('模型文件已加载'); }
-    });
-    /* Save */
-    var saveBtn = document.getElementById('btn-save-model');
-    if (saveBtn) saveBtn.addEventListener('click', async function() {
-      var data = {
-        temperature: parseInt(document.getElementById('mdl-temperature')?.value||70)/100,
-        maxTokens: parseInt(document.getElementById('mdl-maxTokens')?.value||2048),
-        contextWindow: parseInt(document.getElementById('mdl-contextWindow')?.value||4096),
-        batchSize: parseInt(document.getElementById('mdl-batchSize')?.value||512),
-        threads: parseInt(document.getElementById('mdl-threads')?.value||4),
-        stream: document.getElementById('mdl-stream')?.classList.contains('on') !== false,
-        gpuBackend: document.getElementById('mdl-gpu-backend')?.value||'cpu'
-      };
-      await cb('SaveModelConfig', data);
-      alert('模型配置已保存');
-    });
-  }
-
-  /* ══════════════════════════════════════════════
-     5. Config History (Rollback)
-     ══════════════════════════════════════════════ */
-  async function renderStewardHistory(c) {
-    var versions = await cb('GetConfigVersions')||[];
-
-    var h = '';
-    h += '<div class="card"><div class="card-title">配置版本历史</div>';
-    h += '<div class="text-muted" style="margin-bottom:12px">每次保存管家配置时自动生成版本快照。选择历史版本可回滚到该版本。</div>';
-
-    if (versions.length === 0) {
-      h += '<div class="text-muted" style="text-align:center;padding:20px">暂无历史版本记录</div>';
-    } else {
-      versions.forEach(function(ver) {
-        h += '<div class="setting-row" style="align-items:center;padding:10px 12px;margin-bottom:6px;background:var(--bg-panel);border-radius:8px">';
-        h += '<div style="flex:1"><div style="font-size:13px;font-weight:600">' + (ver.version||ver.name||'--') + '</div>';
-        if (ver.timestamp) h += '<div style="font-size:11px;color:var(--text-hint)">' + esc(ver.timestamp) + '</div></div>';
-        h += '<button class="btn btn-small btn-rollback" data-ver="' + (ver.id||ver.version||'') + '">回滚</button>';
-        h += '</div>';
-      });
-    }
-    h += '</div>';
-
-    c.innerHTML = h;
-
-    document.querySelectorAll('.btn-rollback').forEach(function(btn) {
-      btn.addEventListener('click', async function() {
-        var verId = btn.dataset.ver;
-        if (!confirm('确定回滚到版本 ' + verId + '？当前未保存的更改将丢失。')) return;
-        await cb('RollbackConfig', verId);
-        alert('已回滚到版本 ' + verId);
-        exports.renderStewardSection('history');
-      });
-    });
-  }
-
-  /* ══════════════════════════════════════════════
-     6. Steward About (保留兼容)
-     ══════════════════════════════════════════════ */
-  async function renderStewardAbout(c) {
-    var modelInfo = await cb('GetModelInfo')||{};
-    var versions = await cb('GetConfigVersions')||[];
-
-    var h = '';
-
-    /* ── Version ── */
-    h += '<div class="card"><div class="card-title">管家信息</div>';
-    h += '<div class="setting-row"><span class="setting-label">版本</span><span>v5.0</span></div>';
-    h += '<div class="setting-row"><span class="setting-label">平台</span><span>Sovexis 分布式智能节点</span></div>';
-    h += '<div class="setting-row"><span class="setting-label">模型</span><span>' + (modelInfo.modelName||'未加载') + '</span></div>';
-    h += '<div class="setting-row"><span class="setting-label">量化</span><span>' + (modelInfo.quantLevel||'--') + '</span></div>';
-    h += '</div>';
-
-    /* ── Evolution records ── */
-    h += '<div class="card"><div class="card-title">进化记录</div>';
-    h += '<div class="text-muted">管家会根据您的使用习惯持续学习和进化。以下为关键里程碑记录。</div>';
-    h += '<div style="margin-top:8px;max-height:160px;overflow-y:auto">';
-    var evoRecords = [
-      {date:'2026-06-10', event:'管家升级至 v5.0，支持多模态交互'},
-      {date:'2026-05-20', event:'记忆系统重构，引入分层记忆架构'},
-      {date:'2026-04-15', event:'新增伴侣包导入/导出功能'},
-      {date:'2026-03-01', event:'工具系统上线，支持 6 项内置技能'},
-      {date:'2026-02-10', event:'人格配置系统 v1.0 发布'},
-      {date:'2026-01-05', event:'Sovexis 节点管家核心框架搭建完成'}
-    ];
-    evoRecords.forEach(function(rec) {
-      h += '<div style="padding:4px 0;border-bottom:1px solid var(--border);font-size:13px">';
-      h += '<span style="color:var(--muted);margin-right:8px">' + rec.date + '</span>';
-      h += '<span>' + rec.event + '</span></div>';
-    });
+    h += '<div style="display:flex;align-items:center;gap:8px;width:100%">';
+    h += '<span style="font-size:11px;color:var(--text-hint);width:60px;text-align:right">响应最快</span>';
+    h += '<input type="range" id="perf-pref" min="0" max="2" step="1" value="' + (perfPref === 'fast' ? 0 : perfPref === 'saving' ? 2 : 1) + '" style="flex:1">';
+    h += '<span style="font-size:11px;color:var(--text-hint);width:60px">最省资源</span>';
     h += '</div></div>';
-
-    /* ── Config version history ── */
-    h += '<div class="card"><div class="card-title">配置版本历史</div>';
-    if (versions.length === 0) {
-      h += '<div class="text-muted">暂无历史版本记录</div>';
-    } else {
-      versions.forEach(function(ver) {
-        h += '<div class="setting-row" style="align-items:center">';
-        h += '<div style="flex:1"><span>' + (ver.version||'--') + '</span><span class="text-muted" style="margin-left:8px;font-size:12px">' + (ver.timestamp||'') + '</span></div>';
-        h += '<button class="btn btn-small btn-rollback" data-ver="' + (ver.id||'') + '">回滚</button>';
-        h += '</div>';
-      });
-    }
+    h += '<div id="perf-pref-label" style="text-align:center;font-size:12px;color:var(--text-hint);margin-top:4px"></div>';
     h += '</div>';
 
-    c.innerHTML = h;
+    // ── Context Memory ──
+    h += '<div class="card"><div class="card-title">记忆容量</div>';
+    h += '<div class="setting-row"><span class="setting-label">上下文长度 (token)</span>';
+    h += '<input class="setting-input" id="perf-ctx" type="number" value="' + contextTokens + '" min="4096" max="262144" style="width:120px">';
+    h += '<span style="font-size:10px;color:var(--text-hint);margin-left:4px">4096-262144</span></div>';
+    h += '</div>';
 
-    /* Bind rollback buttons */
-    document.querySelectorAll('.btn-rollback').forEach(function(btn) {
-      btn.addEventListener('click', async function() {
-        var verId = btn.dataset.ver;
-        if (!confirm('确定回滚到版本 ' + verId + '？当前未保存的更改将丢失。')) return;
-        await cb('RollbackConfig', verId);
-        alert('已回滚到版本 ' + verId);
-        exports.renderStewardSection('about');
+    // ── Advanced Settings ──
+    h += '<div class="collapse-panel' + (perfState.expertOpen ? ' open' : '') + '" id="panel-perf-expert">';
+    h += '<div class="collapse-header" onclick="var p=document.getElementById(\'panel-perf-expert\');p.classList.toggle(\'open\');window._perfExpertToggled(p.classList.contains(\'open\'))">';
+    h += '<div class="collapse-header-left">专家调优</div>';
+    h += '<div class="collapse-header-right"><span class="collapse-triangle"></span></div>';
+    h += '</div>';
+    h += '<div class="collapse-body" style="padding:12px">';
+
+    // Hardware scheduling — each param in its own card
+    h += '<div class="card"><div class="card-title" style="font-size:12px">GPU 卸载层数</div>';
+    h += '<div class="setting-row"><input class="setting-input" id="perf-gpu-layers" type="number" value="' + gpuLayers + '" min="0" max="999" style="width:80px">';
+    h += '<span id="perf-gpu-warn" style="font-size:10px;color:var(--warning);margin-left:4px;display:none"></span></div>';
+    h += '<div style="font-size:10px;color:var(--text-hint);margin-top:4px">将模型权重分配到 GPU 显存加速推理。显存越小，此值越低。</div>';
+    h += '</div>';
+
+    h += '<div class="card"><div class="card-title" style="font-size:12px">CPU 线程池大小</div>';
+    h += '<div class="setting-row"><input class="setting-input" id="perf-cpu-threads" type="number" value="' + (savedCfg.cpuThreads || cpuCores) + '" min="1" max="128" style="width:80px">';
+    h += '<span style="font-size:10px;color:var(--text-hint);margin-left:8px">默认 ' + cpuCores + ' (物理核心)</span></div>';
+    h += '<div style="font-size:10px;color:var(--text-hint);margin-top:4px">控制 CPU 并行解码线程数，过小会拖慢推理速度。</div>';
+    h += '</div>';
+
+    h += '<div class="card"><div class="card-title" style="font-size:12px">评估批处理大小</div>';
+    h += '<div class="setting-row"><input class="setting-input" id="perf-batch" type="number" value="' + (savedCfg.batchSize || 1024) + '" min="64" max="65536" style="width:100px"></div>';
+    h += '<div style="font-size:10px;color:var(--text-hint);margin-top:4px">预填充长上下文时的并行 token 数，越大长文本加载越快，但占用更多内存。</div>';
+    h += '</div>';
+
+    // MoE Expert Scheduling (only for MoE models)
+    if (isMoE) {
+      h += '<div class="card"><div class="card-title">MoE 专家调度</div>';
+      h += '<div class="setting-row"><span class="setting-label">卸载到 CPU 的专家层数</span>';
+      h += '<input class="setting-input" id="perf-moe-cpu" type="number" value="' + moeCpuOffload + '" min="0" max="' + (mi.numExperts || 60) + '" style="width:80px">';
+      h += '<span id="perf-moe-warn" style="font-size:10px;color:var(--warning);margin-left:4px;display:none"></span></div>';
+      h += '<div class="text-muted" style="font-size:10px;margin-top:2px">将部分专家路由逻辑交给 CPU 运算。显存充足可降低此值，更多专家放 GPU 提速。</div>';
+      h += '<div class="setting-row"><span class="setting-label">专家数量</span><span>' + mi.numExperts + '</span><span style="font-size:10px;color:var(--text-hint);margin-left:4px">由模型架构决定，不可修改</span></div>';
+      h += '</div>';
+    }
+
+    // Context & Memory
+    h += '<div class="card"><div class="card-title">上下文与内存</div>';
+    h += '<div class="setting-row"><span class="setting-label">快速注意力 Flash Attention</span>';
+    h += '<button class="toggle' + (flashAttn ? ' on' : '') + '" id="perf-flash-attn"></button></div>';
+    h += '<div class="text-muted" style="font-size:10px;margin-top:2px">优化注意力计算，降低显存占用、提升生成速度。推荐开启。</div>';
+
+    h += '<div class="setting-row"><span class="setting-label">KV 缓存量化类型</span>';
+    h += '<select class="setting-select" id="perf-kv-quant" style="width:100px">';
+    h += '<option value="off">关闭</option>';
+    h += '<option value="Q8_0"' + (kvQuant === 'Q8_0' ? ' selected' : '') + '>Q8_0</option>';
+    h += '<option value="Q4_0"' + (kvQuant === 'Q4_0' ? ' selected' : '') + '>Q4_0</option>';
+    h += '</select></div>';
+    h += '<div class="text-muted" style="font-size:10px;margin-top:2px">把对话历史缓存从 FP16 压缩到 8 位，直接减少 40%+ 显存占用。显存紧张时推荐开启。</div>';
+
+    h += '<div class="setting-row"><span class="setting-label">保持模型在内存中</span>';
+    h += '<button class="toggle' + (keepInMem ? ' on' : '') + '" id="perf-keep-mem"></button></div>';
+    h += '<div class="text-muted" style="font-size:10px;margin-top:2px">加载完成后不释放权重，切换对话无需重复加载。内存充足时可开启。</div>';
+    h += '</div>';
+
+    // Apply + Reset buttons
+    h += '<div style="margin-top:12px;display:flex;gap:8px;align-items:center">';
+    h += '<button class="btn btn-primary" id="perf-apply">应用</button>';
+    h += '<button class="btn btn-small" id="perf-reset">恢复默认</button>';
+    h += '<span id="perf-vram-est" style="font-size:11px;color:var(--text-hint);margin-left:8px"></span>';
+    h += '</div>';
+
+    h += '</div></div>'; // collapse-body + collapse-panel
+
+    c.innerHTML = h;
+    bindPerfTuning(isMoE, vramTotal, mi, savedCfg);
+  }
+
+  function bindPerfTuning(isMoE, vramTotal, mi, savedCfg) {
+    var numLayers = mi.numLayers || 32;
+    var maxCtx = mi.contextLength || 262144;
+
+    // Model loading state machine via EventsOn
+    window.runtime.EventsOn('model-status', function(data) {
+      var bar = document.getElementById('model-status-bar');
+      var spinner = document.getElementById('model-spinner');
+      var text = document.getElementById('model-status-text');
+      if (!bar || !text) return;
+      bar.style.display = 'flex';
+      if (data.status === 'starting') {
+        if (spinner) spinner.style.display = 'inline-block';
+        text.textContent = '正在选择模型文件…';
+        text.style.color = 'var(--text-hint)';
+      } else if (data.status === 'loading') {
+        if (spinner) spinner.style.display = 'inline-block';
+        text.textContent = '正在加载模型… (GPU: ' + (data.gpuLayers || '?') + '层, 上下文: ' + (data.ctxSize || '?') + ')';
+        text.style.color = 'var(--text-hint)';
+      } else if (data.status === 'loaded') {
+        if (spinner) spinner.style.display = 'none';
+        text.textContent = '✓ 加载成功 — ' + data.name + (data.quantization ? ' (' + data.quantization + ')' : '');
+        text.style.color = 'var(--grn)';
+        // Auto-refresh to show model details
+        setTimeout(function() { renderPerfTuning(document.getElementById('settings-content')); }, 500);
+        // Auto-hide status bar after 5s
+        setTimeout(function() { bar.style.display = 'none'; }, 5000);
+      } else if (data.status === 'error') {
+        if (spinner) spinner.style.display = 'none';
+        text.textContent = '✗ 加载失败: ' + (data.error || '未知错误');
+        text.style.color = 'var(--danger)';
+      } else if (data.status === 'cancelled') {
+        if (spinner) spinner.style.display = 'none';
+        text.textContent = '已取消';
+        text.style.color = 'var(--text-hint)';
+        setTimeout(function() { bar.style.display = 'none'; }, 2000);
+      }
+    });
+
+    // Load model button
+    var loadBtn = document.getElementById('perf-load-model');
+    if (loadBtn) loadBtn.addEventListener('click', async function() {
+      cb('LoadModelFile', '').then(function(r) {
+        if (!r || !r.ok) { alert('加载失败: ' + ((r && r.error) || '未知错误')); }
       });
     });
+
+    // Unload model button
+    var unloadBtn = document.getElementById('perf-unload-model');
+    if (unloadBtn) unloadBtn.addEventListener('click', async function() {
+      if (!confirm('确定卸载模型？当前会话将被中断。')) return;
+      cb('UnloadModel').then(function(r) {
+        if (r && r.ok) { alert('模型已卸载'); renderPerfTuning(document.getElementById('settings-content')); }
+        else { alert('卸载失败'); }
+      });
+    });
+
+    function showVRAM() {
+      var gpu = parseInt(document.getElementById('perf-gpu-layers')?.value || 0);
+      var ctx = parseInt(document.getElementById('perf-ctx')?.value || 32768);
+      var kv = document.getElementById('perf-kv-quant')?.value || 'Q8_0';
+      var moeCpu = isMoE ? parseInt(document.getElementById('perf-moe-cpu')?.value || 20) : 20;
+      cb('EstimateVRAM', {gpuLayers:gpu, contextTokens:ctx, kvCacheQuant:kv, moeCpuOffload:moeCpu}).then(function(r) {
+        var el = document.getElementById('perf-vram-est');
+        if (!el) return;
+        if (r && r.totalVRAM) {
+          var pct = vramTotal > 0 ? Math.round(r.totalVRAM / vramTotal * 100) : 0;
+          var warn = document.getElementById('perf-gpu-warn');
+          if (pct > 90 && warn) {
+            warn.textContent = '⚠ 可能超出显存上限 (' + pct + '%)';
+            warn.style.display = 'inline';
+          } else if (warn) { warn.style.display = 'none'; }
+          el.textContent = '预估显存占用: ' + r.totalVRAM + ' MB (' + pct + '%)';
+        } else {
+          el.textContent = '显存预估不可用';
+        }
+      });
+    }
+
+    // Performance preference slider
+    var prefSlider = document.getElementById('perf-pref');
+    var prefLabel = document.getElementById('perf-pref-label');
+    if (prefSlider && prefLabel) {
+      var labels = ['响应最快', '平衡', '最省资源'];
+      prefLabel.textContent = labels[parseInt(prefSlider.value)];
+      prefSlider.addEventListener('input', function() {
+        var v = parseInt(this.value);
+        prefLabel.textContent = labels[v];
+        var gpuEl = document.getElementById('perf-gpu-layers');
+        var kvEl = document.getElementById('perf-kv-quant');
+        if (!gpuEl || !kvEl) return;
+        // Auto-set according to perf preference table
+        if (v === 0) { // 响应最快
+          gpuEl.value = numLayers;
+          if (kvEl) kvEl.value = 'off';
+        } else if (v === 1) { // 平衡
+          gpuEl.value = vramTotal >= 24000 ? 40 : vramTotal >= 16000 ? 25 : vramTotal >= 8000 ? 15 : 5;
+          if (kvEl) kvEl.value = 'Q8_0';
+        } else { // 最省资源
+          gpuEl.value = 10;
+          if (kvEl) kvEl.value = 'Q4_0';
+        }
+        showVRAM();
+      });
+    }
+
+    // GPU layers + VRAM warn
+    var gpuInput = document.getElementById('perf-gpu-layers');
+    if (gpuInput) {
+      gpuInput.addEventListener('input', function() {
+        var v = parseInt(this.value);
+        if (v > numLayers) { this.style.borderColor = 'var(--danger)'; } else { this.style.borderColor = ''; }
+        showVRAM();
+      });
+    }
+
+    // Context length validation
+    var ctxInput = document.getElementById('perf-ctx');
+    if (ctxInput) {
+      ctxInput.addEventListener('input', function() {
+        var v = parseInt(this.value);
+        if (v < 4096 || v > maxCtx) { this.style.borderColor = 'var(--danger)'; } else { this.style.borderColor = ''; }
+        showVRAM();
+      });
+    }
+
+    // KV quant → VRAM update
+    var kvSel = document.getElementById('perf-kv-quant');
+    if (kvSel) kvSel.addEventListener('change', showVRAM);
+
+    // MoE Expert input
+    var moeInput = document.getElementById('perf-moe-cpu');
+    if (moeInput) {
+      moeInput.addEventListener('input', function() {
+        var v = parseInt(this.value);
+        var maxE = mi.numExperts || 60;
+        var warn = document.getElementById('perf-moe-warn');
+        if (v > maxE) { this.style.borderColor = 'var(--danger)'; if (warn) { warn.textContent = '⚠ 超出专家总数 ' + maxE; warn.style.display = 'inline'; } }
+        else { this.style.borderColor = ''; if (warn) warn.style.display = 'none'; }
+        showVRAM();
+      });
+    }
+
+    // Apply button
+    var applyBtn = document.getElementById('perf-apply');
+    if (applyBtn) applyBtn.addEventListener('click', function() {
+      var gpuVal = parseInt(document.getElementById('perf-gpu-layers')?.value || 0);
+      var ctxVal = parseInt(document.getElementById('perf-ctx')?.value || 0);
+      var batchVal = parseInt(document.getElementById('perf-batch')?.value || 1024);
+      if (gpuVal > numLayers) { alert('GPU 卸载层数不能超过模型总层数 (' + numLayers + ')'); return; }
+      if (ctxVal < 4096 || ctxVal > maxCtx) { alert('记忆容量必须在 4096-' + maxCtx + ' token 之间'); return; }
+      var cfg = {
+        gpuLayers: gpuVal,
+        cpuThreads: parseInt(document.getElementById('perf-cpu-threads')?.value || 4),
+        batchSize: batchVal,
+        contextTokens: ctxVal,
+        flashAttention: document.getElementById('perf-flash-attn')?.classList.contains('on') !== false,
+        kvCacheQuant: document.getElementById('perf-kv-quant')?.value || 'Q8_0',
+        keepInMemory: document.getElementById('perf-keep-mem')?.classList.contains('on') || false,
+        perfPreference: ['fast','balanced','saving'][parseInt(document.getElementById('perf-pref')?.value || 1)],
+        moeCpuOffload: isMoE ? parseInt(document.getElementById('perf-moe-cpu')?.value || 20) : 0
+      };
+      var lines = [];
+      lines.push('GPU 卸载层数: ' + cfg.gpuLayers);
+      lines.push('CPU 线程池: ' + cfg.cpuThreads);
+      lines.push('上下文长度: ' + cfg.contextTokens);
+      lines.push('KV 缓存量化: ' + cfg.kvCacheQuant);
+      if (isMoE) lines.push('MoE CPU 卸载: ' + cfg.moeCpuOffload);
+      if (!confirm('即将变更以下参数，应用后若模型已加载，变更将在下次加载模型时生效：\n\n' + lines.join('\n'))) return;
+      cb('SavePerformanceConfig', cfg).then(function(r) {
+        if (r === 'ok') alert('性能配置已保存'); else alert('保存失败: ' + r);
+      });
+    });
+
+    // Reset button
+    var resetBtn = document.getElementById('perf-reset');
+    if (resetBtn) resetBtn.addEventListener('click', function() {
+      if (!confirm('恢复所有参数为系统智能默认值？')) return;
+      var def = {
+        gpuLayers: vramTotal >= 24000 ? 40 : vramTotal >= 16000 ? 25 : vramTotal >= 8000 ? 15 : 5,
+        cpuThreads: savedCfg.cpuThreads || 4,
+        batchSize: 1024,
+        contextTokens: 32768,
+        flashAttention: true,
+        kvCacheQuant: 'Q8_0',
+        keepInMemory: false,
+        perfPreference: 'balanced',
+        moeCpuOffload: isMoE ? 20 : 0
+      };
+      cb('SavePerformanceConfig', def).then(function(r) {
+        if (r === 'ok') { alert('已恢复默认'); renderPerfTuning(document.getElementById('settings-content')); }
+        else alert('恢复失败');
+      });
+    });
+
+    // Initial VRAM estimate
+    setTimeout(showVRAM, 300);
+
+    // Multimodal toggle + mmproj
+    var mmToggle = document.getElementById('perf-multimodal');
+    if (mmToggle) mmToggle.addEventListener('click', function() { this.classList.toggle('on'); });
+    var mmprojBtn = document.getElementById('perf-mmproj');
+    if (mmprojBtn) mmprojBtn.addEventListener('click', async function() {
+      var path = await cb('OpenFileDialog', '选择 mmproj 文件', '*.gguf;*.bin');
+      if (path) { mmprojBtn.textContent = path.split('\\').pop(); }
+    });
   }
+
+  window._perfExpertToggled = function(open) {
+    perfState.expertOpen = open;
+  };
 
   /* ══════════════════════════════════════════════
      Make steward render fns accessible for flyout
      ══════════════════════════════════════════════ */
-  exports.renderPersonality = renderPersonality;
-  exports.renderToolsStg = renderToolsStg;
-  exports.renderLanguage = renderLanguage;
-  exports.renderLearning = renderLearning;
-  exports.renderModelStg = renderModelStg;
-  exports.renderStewardAbout = renderStewardAbout;
-  exports.renderStewardHistory = renderStewardHistory;
+  exports.renderSkillManagement = renderSkillManagement;
+  exports.renderMemorySystem = renderMemorySystem;
+  exports.renderSecurityRules = renderSecurityRules;
 
 })(window.Settings = {});
 

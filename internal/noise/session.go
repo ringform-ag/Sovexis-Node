@@ -97,6 +97,13 @@ func (sm *SessionManager) GetStaticPublicKey() []byte {
 	return ed25519.PrivateKey(sm.staticKey[:]).Public().(ed25519.PublicKey)
 }
 
+// GetStaticPrivateKey 获取节点静态 Ed25519 私钥（用于 C-08 SelfSign 等签名场景）
+func (sm *SessionManager) GetStaticPrivateKey() []byte {
+	key := make([]byte, 32)
+	copy(key, sm.staticKey[:])
+	return key
+}
+
 // AcceptHandshake 作为 Responder 接受 Noise IK 握手
 //
 // IK 模式简化实现:
@@ -120,7 +127,7 @@ func (sm *SessionManager) AcceptHandshake(initiatorPubKey []byte) (*NoiseSession
 	// 计算 ECDH 共享密钥
 	// IK 模式: ECDH(Responder ephemeral, Initiator static)
 	var sharedSecret [32]byte
-	curve25519.ScalarMult(&responderEphemeralPrivate, (*[32]byte)(initiatorPubKey), &sharedSecret)
+	curve25519.ScalarMult(&sharedSecret, &responderEphemeralPrivate, (*[32]byte)(initiatorPubKey))
 
 	// 派生会话密钥
 	sendKey := deriveKey(sharedSecret[:], "sovexis-send")

@@ -22,6 +22,9 @@ const (
 	StatusDelegated    CredentialStatus = "DELEGATED"     // 身份已委派
 	StatusAssigning    CredentialStatus = "ASSIGNING"     // 等待承接（倒计时中）
 	StatusShellPending CredentialStatus = "SHELL_PENDING" // 生成壳账户中
+	StatusMigrated     CredentialStatus = "MIGRATED"      // 绑定迁移完成
+	StatusCold         CredentialStatus = "COLD"          // 冷状态：无凭证，握手正常进行但无身份出示
+	StatusLocked       CredentialStatus = "LOCKED"        // 锁定状态：管家已锁定，拒绝握手
 )
 
 // CredentialManager 统一凭证管理器
@@ -50,6 +53,9 @@ type CredentialManager struct {
 	// 安全回退回调
 	onLock     func() // C-01 被撤销时锁定管家
 	onRollback func() // C-02 被撤销时退回 C-01 身份
+
+	// SelfSign 签名器：由上层注入 noise 管理器的静态私钥签名能力
+	signer func(payload []byte) ([]byte, error)
 }
 
 // ContractProvider 合约查询接口（避免循环引用）
@@ -113,6 +119,13 @@ func (cm *CredentialManager) SetScorer(s Scorer) {
 	cm.mu.Lock()
 	defer cm.mu.Unlock()
 	cm.scorer = s
+}
+
+// SetSigner 注入 Ed25519 签名器（由上层传入 noise 管理器的静态私钥）
+func (cm *CredentialManager) SetSigner(signer func(payload []byte) ([]byte, error)) {
+	cm.mu.Lock()
+	defer cm.mu.Unlock()
+	cm.signer = signer
 }
 
 // ── 凭证存储 ──
@@ -201,10 +214,9 @@ func (cm *CredentialManager) Load(cred *Credential) error {
 		holderDID := cred.Holder.DID
 		if trustProof, err := cm.scorer.IssueTrustProof(holderDID); err == nil {
 			// 直接写入内部存储，跳过 Load() 以避免递归
-			cm.mu.Lock()
+			// cm.mu already held by Load(), no additional lock needed
 			cm.creds[trustProof.ID] = trustProof
 			cm.active[TypeTrustProof] = trustProof.ID
-			cm.mu.Unlock()
 			if err := cm.persist(trustProof); err != nil {
 				log.Printf("[CredMgr] C-05 persist failed: %v", err)
 			} else {
@@ -236,7 +248,11 @@ func (cm *CredentialManager) SetActive(typ CredentialType, credID string) error 
 func (cm *CredentialManager) GetActive(typ CredentialType) *Credential {
 	cm.mu.RLock()
 	defer cm.mu.RUnlock()
+	return cm.getActiveLocked(typ)
+}
 
+// getActiveLocked 获取某类型的活跃凭证（调用方必须持有锁）
+func (cm *CredentialManager) getActiveLocked(typ CredentialType) *Credential {
 	id, ok := cm.active[typ]
 	if !ok {
 		return nil
@@ -245,6 +261,48 @@ func (cm *CredentialManager) GetActive(typ CredentialType) *Credential {
 }
 
 // ── C-08 一次性令牌管理 ──
+
+// VerifyC08Token validates and consumes a C-08 one-time token by ID only.
+// Used by the constitution engine's C08Checker callback.
+func (cm *CredentialManager) VerifyC08Token(tokenID string) error {
+	cm.mu.Lock()
+
+	cred, ok := cm.creds[tokenID]
+	if !ok {
+		cm.mu.Unlock()
+		return fmt.Errorf("令牌不存在: %s", tokenID)
+	}
+
+	if !cred.Validity.SingleUse {
+		cm.mu.Unlock()
+		return fmt.Errorf("令牌 %s 不是一次性令牌", tokenID)
+	}
+
+	if cred.IsExpired() {
+		cm.mu.Unlock()
+		return fmt.Errorf("令牌已过期: %s", tokenID)
+	}
+
+	// Remove from active set
+	for typ, activeID := range cm.active {
+		if activeID == tokenID {
+			delete(cm.active, typ)
+		}
+	}
+
+	// Remove from credential store
+	delete(cm.creds, tokenID)
+	os.Remove(filepath.Join(cm.storeDir, tokenID+".json"))
+	cm.mu.Unlock()
+
+	// Add to used list (10-minute anti-replay)
+	cm.tokenExpiryMu.Lock()
+	cm.usedTokens[tokenID] = time.Now()
+	cm.tokenExpiryMu.Unlock()
+
+	log.Printf("[CredMgr] C-08 token verified & consumed: %s", tokenID)
+	return nil
+}
 
 // ConsumeToken 使用并销毁一次性令牌。执行成功时调用。
 // action/target 必须与令牌完全匹配，否则拒绝。
@@ -339,15 +397,114 @@ func (cm *CredentialManager) Stop() {
 
 // ── 场景化出示 ──
 
-// GetForHandshake 获取握手时应出示的凭证：C-02 > C-01 > nil
+// IssueMigrationCredential issues a temporary migration credential for binding migration.
+// This creates a short-lived signed token allowing the new device to take over binding.
+func (cm *CredentialManager) IssueMigrationCredential(oldDID, newDID string, validitySeconds int) (*Credential, error) {
+	cm.mu.Lock()
+	defer cm.mu.Unlock()
+
+	if validitySeconds <= 0 {
+		validitySeconds = 300 // 5 minutes default
+	}
+
+	issuedAt := time.Now().UTC()
+	expiresAt := issuedAt.Add(time.Duration(validitySeconds) * time.Second)
+
+	cred := &Credential{
+		Context: "https://sovexis.io/credentials/v1",
+		ID:      fmt.Sprintf("cred:migration:%s:%d", oldDID, time.Now().UnixNano()),
+		Type:    TypeAgentAuthorization, // reuse C-08 type as single-use token
+		Version: "1.0",
+		Issuer: IssuerInfo{
+			DID: oldDID,
+		},
+		Holder: HolderInfo{
+			DID:  newDID,
+			Role: "device",
+		},
+		Subject: SubjectInfo{
+			Action: "migrate_binding",
+			Target: newDID,
+		},
+		Permissions: PermissionSet{
+			CanSign:      false,
+			CanPay:       false,
+			CanContract:  false,
+			CanDelegate:   false,
+			CanBroadcast: false,
+		},
+		Validity: ValidityPeriod{
+			IssuedAt:  issuedAt.Format(time.RFC3339),
+			ExpiresAt: expiresAt.Format(time.RFC3339),
+			SingleUse: true,
+			Revocable: false,
+		},
+		Proof: CredentialProof{
+			Type: "Ed25519Signature2020",
+		},
+	}
+
+	cm.creds[cred.ID] = cred
+	cm.active[TypeAgentAuthorization] = cred.ID
+	if err := cm.persist(cred); err != nil {
+		return nil, fmt.Errorf("persist migration credential: %w", err)
+	}
+	cm.status = StatusMigrated
+
+	log.Printf("[CredMgr] migration credential issued: %s old=%s new=%s expires=%s",
+		cred.ID, oldDID, newDID, expiresAt.Format(time.RFC3339))
+	return cred, nil
+}
+
+// RevokeMigrationCredentials removes all migration-related credentials.
+func (cm *CredentialManager) RevokeMigrationCredentials() {
+	cm.mu.Lock()
+	defer cm.mu.Unlock()
+
+	for id, cred := range cm.creds {
+		if cred.Type == TypeAgentAuthorization && cred.Subject.Action == "migrate_binding" {
+			for typ, activeID := range cm.active {
+				if activeID == id {
+					delete(cm.active, typ)
+				}
+			}
+			delete(cm.creds, id)
+			os.Remove(filepath.Join(cm.storeDir, id+".json"))
+			log.Printf("[CredMgr] migration credential revoked: %s", id)
+		}
+	}
+}
+
+// GetForHandshake 获取握手时应出示的凭证：状态感知
+// DELEGATED → C-02，BASIC → C-01，COLD → nil，LOCKED → nil
 func (cm *CredentialManager) GetForHandshake() *Credential {
-	if c := cm.GetActive(TypeIdentityDelegation); c != nil && !c.IsExpired() {
-		return c
+	cm.mu.RLock()
+	status := cm.status
+	cm.mu.RUnlock()
+
+	switch status {
+	case StatusDelegated:
+		if c := cm.GetActive(TypeIdentityDelegation); c != nil && !c.IsExpired() {
+			return c
+		}
+		return nil
+	case StatusBasic:
+		if c := cm.GetActive(TypeAgentDelegation); c != nil && !c.IsExpired() {
+			return c
+		}
+		return nil
+	case StatusCold, StatusLocked:
+		return nil
+	default:
+		// 未知状态，尝试 C-02 > C-01 > nil
+		if c := cm.GetActive(TypeIdentityDelegation); c != nil && !c.IsExpired() {
+			return c
+		}
+		if c := cm.GetActive(TypeAgentDelegation); c != nil && !c.IsExpired() {
+			return c
+		}
+		return nil
 	}
-	if c := cm.GetActive(TypeAgentDelegation); c != nil && !c.IsExpired() {
-		return c
-	}
-	return nil
 }
 
 // GetForContractSign 获取合约签署凭证，优先 C-02
@@ -370,10 +527,23 @@ func (cm *CredentialManager) GetForContractSign() *Credential {
 	return nil
 }
 
+// SelfSign 使用节点的 Ed25519 静态私钥对 payload 签名
+// 用于 C-08 一次性授权令牌等场景
+func (cm *CredentialManager) SelfSign(payload []byte) ([]byte, error) {
+	cm.mu.RLock()
+	signer := cm.signer
+	cm.mu.RUnlock()
+
+	if signer == nil {
+		return nil, fmt.Errorf("signer not configured: call SetSigner() first")
+	}
+	return signer(payload)
+}
+
 // GetForPaymentConfirmation 构造 C-03 交易确认凭证
 func (cm *CredentialManager) GetForPaymentConfirmation(txID string) *Credential {
-	cm.mu.RLock()
-	defer cm.mu.RUnlock()
+	cm.mu.Lock()
+	defer cm.mu.Unlock()
 
 	// 基于活跃身份构造
 	identity := cm.getActiveIdentityLocked()
@@ -717,7 +887,7 @@ func (cm *CredentialManager) OnDelegationRevoked(oldDID string, reason string) {
 func (cm *CredentialManager) triggerFallback(oldDID string, contractIDs []string, contracts []ContractInfo) {
 	cm.mu.Lock()
 	cm.status = StatusShellPending
-	primaryCred := cm.GetActive(TypeAgentDelegation)
+	primaryCred := cm.getActiveLocked(TypeAgentDelegation)
 	shellMgr := cm.shellMgr
 	msgSender := cm.msgSender
 	cm.mu.Unlock()
@@ -781,11 +951,11 @@ func (cm *CredentialManager) AcceptContractTransfer(newDID string, contractIDs [
 	}
 
 	oldDID := ""
-	if cred := cm.GetActive(TypeIdentityDelegation); cred != nil {
+	if cred := cm.getActiveLocked(TypeIdentityDelegation); cred != nil {
 		oldDID = cred.Holder.DID
 	}
 
-	primaryCred := cm.GetActive(TypeAgentDelegation)
+	primaryCred := cm.getActiveLocked(TypeAgentDelegation)
 	msgSender := cm.msgSender
 	contractMgr := cm.contractMgr
 	cm.status = StatusDelegated
