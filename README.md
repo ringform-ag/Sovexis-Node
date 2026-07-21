@@ -114,8 +114,6 @@ sovexis-node/
 - Pebble 数据目录权限 0700
 
 ## 联系方式
-
-- **架构组**: wierbluce@outlook.com
 - **Issue 追踪**: https://github.com/sovexis/node/issues
 
 ---
